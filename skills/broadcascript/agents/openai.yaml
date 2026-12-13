@@ -1,0 +1,3 @@
+interface:
+  display_name: "Broadcascript"
+  short_description: "Create OBS animations and captions in main.js"

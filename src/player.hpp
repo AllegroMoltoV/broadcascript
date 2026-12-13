@@ -1,0 +1,383 @@
+#pragma once
+#include <obs.hpp>
+#include <obs-frontend-api.h>
+#include "audio.hpp"
+
+namespace bc {
+inline QString nameOf(obs_source_t *s)
+{
+	return QString::fromUtf8(obs_source_get_name(s));
+}
+inline QString kind(obs_source_t *s)
+{
+	return QString::fromUtf8(obs_source_get_unversioned_id(s));
+}
+struct Inventory {
+	QMap<QString, OBSSource> scenes;
+	QMap<QString, OBSSceneItem> items;
+	QJsonArray list;
+	QJsonObject json(const Media &media)
+	{
+		obs_video_info vi{};
+		obs_get_video_info(&vi);
+		return {{"width", int(vi.base_width)},
+			{"height", int(vi.base_height)},
+			{"scenes", QJsonArray::fromStringList(scenes.keys())},
+			{"items", list},
+			{"files", media.list}};
+	}
+	Inventory()
+	{
+		obs_frontend_source_list all{};
+		obs_frontend_get_scenes(&all);
+		for (size_t i = 0; i < all.sources.num; i++) {
+			auto s = all.sources.array[i];
+			scenes[nameOf(s)] = s;
+			obs_scene_enum_items(
+				obs_scene_from_source(s),
+				[](obs_scene_t *scene, obs_sceneitem_t *item, void *ptr) {
+					auto &inv = *static_cast<Inventory *>(ptr);
+					auto source = obs_sceneitem_get_source(item);
+					auto parent = obs_scene_get_source(scene);
+					auto key = QString("%1:%2:%3")
+							   .arg(obs_source_get_uuid(parent))
+							   .arg(obs_sceneitem_get_id(item))
+							   .arg(obs_source_get_uuid(source));
+					inv.items[key] = item;
+					obs_transform_info tr{};
+					obs_sceneitem_get_info2(item, &tr);
+					inv.list.append(QJsonObject{{"scene", nameOf(parent)},
+								    {"name", nameOf(source)},
+								    {"key", key},
+								    {"type", kind(source)},
+								    {"x", tr.pos.x},
+								    {"y", tr.pos.y},
+								    {"sx", tr.scale.x},
+								    {"sy", tr.scale.y},
+								    {"visible", obs_sceneitem_visible(item)}});
+					return true;
+				},
+				this);
+		}
+		obs_frontend_source_list_free(&all);
+	}
+};
+inline void setText(obs_source_t *src, QString text)
+{
+	OBSDataAutoRelease settings = obs_data_create();
+	obs_data_set_string(settings, "text", text.toUtf8());
+	obs_source_update(src, settings);
+}
+struct Item {
+	OBSSceneItem ref;
+	obs_transform_info before{};
+	bool visible, owned;
+	OBSSource transition[2];
+	uint32_t ms[2]{};
+	Item(obs_sceneitem_t *it, bool temporary) : ref(it), visible(obs_sceneitem_visible(it)), owned(temporary)
+	{
+		obs_sceneitem_get_info2(it, &before);
+		for (int i = 0; i < 2; i++) {
+			transition[i] = obs_sceneitem_get_transition(it, i != 0);
+			ms[i] = obs_sceneitem_get_transition_duration(it, i != 0);
+		}
+	}
+	void restore()
+	{
+		if (!obs_sceneitem_get_scene(ref))
+			return;
+		if (owned) {
+			obs_sceneitem_remove(ref);
+			return;
+		}
+		obs_sceneitem_set_info2(ref, &before);
+		for (int i = 0; i < 2; i++) {
+			obs_sceneitem_set_transition(ref, i != 0, transition[i]);
+			obs_sceneitem_set_transition_duration(ref, i != 0, ms[i]);
+		}
+		obs_sceneitem_set_visible(ref, visible);
+	}
+};
+struct Layer {
+	OBSSource source;
+	std::vector<Item> items;
+	bool owned = false, changedText = false, played = false, volumeChanged = false;
+	QString text;
+	float volume = 1;
+	obs_media_state oldState{};
+	int64_t position = 0;
+	void restore()
+	{
+		if (!source)
+			return;
+		if (played) {
+			obs_source_media_stop(source);
+			if (!owned && (oldState == OBS_MEDIA_STATE_PLAYING || oldState == OBS_MEDIA_STATE_PAUSED)) {
+				obs_source_media_restart(source);
+				obs_source_media_set_time(source, position);
+				if (oldState == OBS_MEDIA_STATE_PAUSED)
+					obs_source_media_play_pause(source, true);
+			}
+		}
+		if (volumeChanged)
+			obs_source_set_volume(source, volume);
+		if (changedText && !owned)
+			setText(source, text);
+		for (auto &it : items)
+			it.restore();
+	}
+	void remember()
+	{
+		volume = obs_source_get_volume(source);
+		if (kind(source) == "ffmpeg_source") {
+			oldState = obs_source_media_get_state(source);
+			position = obs_source_media_get_time(source);
+		}
+		if (kind(source) == "text_gdiplus") {
+			OBSDataAutoRelease d = obs_source_get_settings(source);
+			require(!obs_data_get_bool(d, "read_from_file"), "ファイル読込中の字幕は更新できません");
+			text = QString::fromUtf8(obs_data_get_string(d, "text"));
+		}
+	}
+};
+struct Player {
+	Media media;
+	Track track;
+	Timeline timeline;
+	Inventory inv;
+	OBSSourceAutoRelease original = obs_frontend_get_current_scene();
+	int duration = obs_frontend_get_transition_duration();
+	QMap<QString, Layer> layers;
+	QStringList scenes;
+	bool switched = false;
+	QString captionKey;
+	QString displayed;
+	Layer &attach(QString key, obs_source_t *s, bool audio)
+	{
+		require(s, "ソースを作成できません " + key);
+		auto &l = layers[key];
+		l.source = s;
+		l.owned = true;
+		for (auto &name : scenes) {
+			auto it = obs_scene_add(obs_scene_from_source(inv.scenes[name]), s);
+			require(it, "素材を配置できません " + key);
+			l.items.emplace_back(it, true);
+			obs_sceneitem_set_visible(it, audio);
+		}
+		return l;
+	}
+	void prepare(const QString &dir, const QString &data, const QByteArray &js)
+	{
+		require(original.Get() != nullptr, "シーンを選択してください");
+		media.scan(dir, true);
+		track.prepare(media);
+		timeline.compile(data + "/../broadcascript-js.exe", readFile(data + "/timeline.js"), js, media);
+		scenes << nameOf(original);
+		bool captions = false;
+		captionKey = timeline.captionKey;
+		for (auto &e : timeline.events) {
+			if (e.op == "scene") {
+				require(inv.scenes.contains(e.key), "シーンがありません " + e.key);
+				if (!scenes.contains(e.key))
+					scenes << e.key;
+			}
+			captions |= e.op == "say";
+		}
+		for (auto &e : timeline.events) {
+			if (e.op == "scene")
+				continue;
+			if (track.voices.contains(e.key)) {
+				require(QStringList{"play", "stop", "volume", "say"}.contains(e.op),
+					"音声用の操作を指定してください");
+				continue;
+			}
+			if (!layers.contains(e.key)) {
+				if (media.files.contains(e.key)) {
+					auto a = media.files[e.key];
+					OBSDataAutoRelease d = obs_data_create();
+					obs_data_set_string(d, "file", a.path.toUtf8());
+					OBSSourceAutoRelease s =
+						obs_source_create_private("image_source", e.key.toUtf8(), d);
+					attach(e.key, s, false);
+				} else {
+					require(inv.items.contains(e.key), "素材を再確認してください " + e.key);
+					auto &l = layers[e.key];
+					auto item = inv.items[e.key];
+					l.source = obs_sceneitem_get_source(item);
+					l.items.emplace_back(item, false);
+					l.remember();
+				}
+			}
+			auto &l = layers[e.key];
+			if (e.op == "text")
+				require(kind(l.source) == "text_gdiplus", "GDI+テキストを指定してください");
+			if (e.op == "play" || e.op == "say" || e.op == "stop" || e.op == "volume") {
+				require(kind(l.source) == "ffmpeg_source",
+					"ローカルメディアを指定してください " + e.key);
+				OBSDataAutoRelease d = obs_source_get_settings(l.source);
+				require(obs_data_get_bool(d, "is_local_file"), "ネットワーク素材は使えません");
+			}
+		}
+		if (track.src.Get())
+			attach("::audio", track.src, true);
+		if (!captions)
+			captionKey.clear();
+		if (captions && !captionKey.isEmpty()) {
+			require(inv.items.contains(captionKey) && !layers.contains(captionKey),
+				"字幕専用のテキストを指定してください");
+			auto &cap = layers[captionKey];
+			cap.source = obs_sceneitem_get_source(inv.items[captionKey]);
+			require(kind(cap.source) == "text_gdiplus", "字幕にはGDI+テキストを選択してください");
+			cap.remember();
+			for (const auto &name : scenes) {
+				auto sc = obs_scene_from_source(inv.scenes[name]);
+				auto it = obs_scene_find_source(sc, obs_source_get_name(cap.source));
+				require(it && obs_sceneitem_visible(it),
+					"切り替え先にも字幕ソースを表示してください " + name);
+				cap.items.emplace_back(it, false);
+			}
+		} else if (captions) {
+			OBSDataAutoRelease settings = obs_data_create();
+			OBSDataAutoRelease font = obs_data_create();
+			obs_video_info v{};
+			obs_get_video_info(&v);
+			obs_data_set_string(font, "face", "Yu Gothic UI");
+			obs_data_set_int(font, "size", std::max(16u, v.base_height / 20));
+			obs_data_set_int(font, "flags", 1);
+			obs_data_set_obj(settings, "font", font);
+			obs_data_set_bool(settings, "outline", true);
+			obs_data_set_int(settings, "outline_color", 0);
+			obs_data_set_int(settings, "outline_size", 4);
+			obs_data_set_string(settings, "align", "center");
+			OBSSourceAutoRelease subtitle = obs_source_create_private(
+				obs_get_latest_input_type_id("text_gdiplus"), "Broadcascript Captions", settings);
+			auto &l = attach("", subtitle, false);
+			for (auto &it : l.items) {
+				obs_sceneitem_set_alignment(it.ref, OBS_ALIGN_BOTTOM);
+				vec2 pos{v.base_width * .5f, v.base_height * .94f};
+				obs_sceneitem_set_pos(it.ref, &pos);
+				obs_sceneitem_set_visible(it.ref, true);
+			}
+		}
+	}
+	~Player()
+	{
+		for (auto &l : layers)
+			l.restore();
+		if (switched) {
+			obs_frontend_set_transition_duration(duration);
+			if (original.Get() && !obs_source_removed(original))
+				obs_frontend_set_current_scene(original);
+		}
+	}
+	void step(double now)
+	{
+		if (displayed.isNull() && !captionKey.isEmpty() && layers.contains(captionKey)) {
+			auto &cap = layers[captionKey];
+			cap.changedText = true;
+			setText(cap.source, "");
+			displayed = QStringLiteral("");
+		}
+		track.send(now, timeline);
+		for (auto &l : layers)
+			for (auto &it : l.items)
+				require(obs_sceneitem_get_scene(it.ref) && !obs_source_removed(l.source),
+					"再生対象が削除されました");
+		for (auto &e : timeline.events) {
+			if (e.done)
+				continue;
+			if (e.t > now)
+				break;
+			bool initial = !e.started;
+			e.started = true;
+			double p = e.dt ? std::min(1., (now - e.t) / e.dt) : 1.;
+			e.done = p >= 1;
+			if (e.ease == "smooth")
+				p = p * p * (3 - 2 * p);
+			else if (e.ease == "easeIn")
+				p *= p;
+			else if (e.ease == "easeOut")
+				p = p * (2 - p);
+			if (e.op == "scene") {
+				auto &s = inv.scenes[e.key];
+				require(!obs_source_removed(s), "シーンが削除されました");
+				switched = true;
+				obs_frontend_set_transition_duration(e.dt ? int(e.dt * 1000) : duration);
+				obs_frontend_set_current_scene(s);
+				e.done = true;
+				continue;
+			}
+			if (track.voices.contains(e.key)) {
+				if (e.op == "say") {
+					auto &cap = layers[captionKey];
+					auto t = now - e.t;
+					auto text = t >= e.x && t < e.dt - e.y ? e.text : QString();
+					if (displayed != text) {
+						setText(cap.source, text);
+						displayed = text.isEmpty() ? QStringLiteral("") : text;
+					}
+				}
+				continue;
+			}
+			auto &l = layers[e.key];
+			auto src = l.source.Get();
+			require(!obs_source_removed(src), "素材が削除されました " + e.key);
+			if (e.op == "play") {
+				l.played = true;
+				obs_source_media_restart(src);
+				continue;
+			}
+			if (e.op == "volume") {
+				l.volumeChanged = true;
+				obs_source_set_volume(src, float(e.x));
+				continue;
+			}
+			if (e.op == "stop") {
+				l.played = true;
+				obs_source_media_stop(src);
+				continue;
+			}
+			if (e.op == "text") {
+				l.changedText = true;
+				setText(src, e.text);
+				continue;
+			}
+			for (auto &it : l.items) {
+				auto item = it.ref.Get();
+				require(obs_sceneitem_get_scene(item), "シーン項目が削除されました");
+				if (e.op == "show" || e.op == "hide") {
+					bool show = e.op == "show";
+					OBSSourceAutoRelease fade =
+						e.dt ? obs_source_create_private("fade_transition", nullptr, nullptr)
+						     : nullptr;
+					obs_sceneitem_set_transition(item, show, fade);
+					obs_sceneitem_set_transition_duration(item, show, uint32_t(e.dt * 1000));
+					obs_sceneitem_set_visible(item, show);
+					e.done = true;
+				} else if (e.op == "rotate") {
+					if (initial)
+						e.startX = obs_sceneitem_get_rot(item);
+					obs_sceneitem_set_rot(item, float(e.startX + (e.x - e.startX) * p));
+				} else {
+					bool move = e.op == "move";
+					vec2 xy{};
+					if (initial) {
+						if (move)
+							obs_sceneitem_get_pos(item, &xy);
+						else
+							obs_sceneitem_get_scale(item, &xy);
+						e.startX = xy.x;
+						e.startY = xy.y;
+					}
+					xy.x = float(e.startX + (e.x - e.startX) * p);
+					xy.y = float(e.startY + ((move ? e.y : e.x) - e.startY) * p);
+					if (move)
+						obs_sceneitem_set_pos(item, &xy);
+					else
+						obs_sceneitem_set_scale(item, &xy);
+				}
+			}
+		}
+	}
+};
+} // namespace bc
