@@ -9,7 +9,10 @@ MODULE_EXPORT const char *obs_module_description(void)
 }
 namespace bc {
 class Dock : public QWidget {
-	enum State { Idle, Waiting, Playing, Stopping };
+	enum State { Idle, Preparing, Waiting, Playing, Stopping };
+	uint64_t lastFrame = 0;
+	int framesToPrepare = 0;
+	bool recordAfterPrepare = false;
 	State state = Idle;
 	bool owned = false;
 	bool requesting = false, accepted = false;
@@ -172,10 +175,23 @@ class Dock : public QWidget {
 		busy(true);
 		if (!record && player->track.src.Get())
 			obs_source_set_monitoring_enabled(player->track.src, true);
-		state = record ? Waiting : Playing;
+		// Wait for the first source update and the following rendered frame.
+		state = Preparing;
+		recordAfterPrepare = record;
+		lastFrame = obs_get_video_frame_time();
+		framesToPrepare = 2;
 		clock.start();
 		tick.start();
-		if (record) {
+		message("描画を準備しています");
+	}
+	void prepared()
+	{
+		require(!obs_frontend_recording_active() && !obs_frontend_streaming_active() &&
+				!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
+			"他の出力が開始されました");
+		clock.restart();
+		state = recordAfterPrepare ? Waiting : Playing;
+		if (recordAfterPrepare) {
 			message("録画開始を待っています");
 			accepted = false;
 			requesting = true;
@@ -189,6 +205,19 @@ class Dock : public QWidget {
 	void step()
 	{
 		double t = clock.elapsed() / 1000.;
+		if (state == Preparing) {
+			if (t > 10) {
+				finish("描画の準備がタイムアウトしました");
+				return;
+			}
+			auto frame = obs_get_video_frame_time();
+			if (frame != lastFrame) {
+				lastFrame = frame;
+				if (--framesToPrepare == 0)
+					prepared();
+			}
+			return;
+		}
 		if (state == Waiting) {
 			if (t > 10)
 				finish("録画開始を確認できません。OBSの録画状態をご確認ください");
@@ -225,7 +254,7 @@ class Dock : public QWidget {
 					self->accepted = true;
 				else
 					self->finish("外部で録画が開始されました");
-			} else if (self->state == Playing)
+			} else if (self->state == Playing || self->state == Preparing)
 				self->finish("外部で録画が開始されました");
 		}
 		if (e == OBS_FRONTEND_EVENT_RECORDING_STARTED && self->state == Waiting && self->accepted) {

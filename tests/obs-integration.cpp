@@ -35,6 +35,14 @@ static void run(obs_frontend_event e, void *)
 		if (sample.open(QIODevice::ReadOnly))
 			text->setPlainText(QString::fromUtf8(sample.readAll()));
 		auto test = qEnvironmentVariable("BROADCA_CASE");
+		if (test == "preview") {
+			auto w = dock->parentWidget();
+			if (w) {
+				w->show();
+				w->raise();
+			}
+			return;
+		}
 		if (test == "check") {
 			auto verify = dock->findChild<QPushButton *>("check");
 			auto label = dock->findChild<QLabel *>("status");
