@@ -840,7 +840,7 @@ class Dock : public QWidget {
 			else
 				message("開始できません");
 			error(msg, msg.contains("素材") || msg.contains("Error") || msg.contains("重複") ||
-					   msg.contains("台本") || msg.contains("main.js"));
+					   msg == noScriptActions || msg == invalidScriptDuration || msg.contains("main.js"));
 		}
 	}
 
