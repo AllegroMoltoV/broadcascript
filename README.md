@@ -1,6 +1,6 @@
 # Broadcascript
 
-Broadcascriptは、製品の紹介動画や操作ガイドを作る人のための無料のOBSプラグインです。たとえば、アプリの操作を説明する音声に合わせて字幕を出し、ひとつの説明が終わるたびに次のスクリーンショットに切り替えられます。音声を録り直して長さが変わっても、字幕を消す時刻や画面を切り替える時刻を手で合わせ直す必要がありません。
+Broadcascriptは、OBS Studioを動画制作ツールに変える無料のプラグインです。画像の動き、シーンの切り替え、音声の再生、字幕の表示などをJavaScriptで記述し、OBS上で再生・録画できます。内蔵AIに自然言語で演出を依頼することもできます。
 
 [ダウンロード](https://github.com/AllegroMoltoV/broadcascript/releases/latest) · [約30秒の紹介動画](https://youtu.be/sDZvakcQLuI) · [English](#english)
 
@@ -61,7 +61,7 @@ wait(2);
 
 ## English
 
-Broadcascript is a free OBS Studio plugin for people who make product demos and tutorials. Turn screenshots and recorded audio into a video with timed captions and scene changes. Cue a cut at the end of a voice clip and it stays in sync when you replace the recording.
+Turn OBS Studio into a video creation tool. Script animations, scene changes, audio playback, and captions with JavaScript or built-in AI chat.
 
 [Watch the 30-second demo made with Broadcascript](https://youtu.be/sDZvakcQLuI) · [Download for Windows x64](https://github.com/AllegroMoltoV/broadcascript/releases/latest)
 
