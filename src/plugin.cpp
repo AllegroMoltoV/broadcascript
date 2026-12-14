@@ -5,7 +5,7 @@
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_description(void)
 {
-	return "Broadcascript — script animation, narration and recording.";
+	return "Broadcascript — script animations, audio playback, and captions in OBS Studio.";
 }
 namespace bc {
 class ChatInput : public QPlainTextEdit {

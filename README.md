@@ -6,9 +6,11 @@ Optional AI chat sends your request, conversation, script, project text, images,
 
 ![Broadcascript](.soko-kun/logo.png)
 
-A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and records it with OBS. Animate screenshots, switch scenes and sync captions to local narration clips. Includes project skills for Codex and Claude Code. The dock is in Japanese.
+A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and records it with OBS. Animate screenshots, switch scenes, and play your own audio clips with or without captions. Includes project skills for Codex and Claude Code. The dock is in Japanese.
 
-![Recorded motion and subtitles](.soko-kun/image.gif)
+[![Broadcascript recording a video in OBS Studio](.soko-kun/image.gif)](https://youtu.be/sDZvakcQLuI)
+
+[Watch the 30-second demo on YouTube · 約30秒の紹介動画をYouTubeで見る](https://youtu.be/sDZvakcQLuI)
 
 ## Installation
 
@@ -23,6 +25,8 @@ Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugi
 
 ## Example
 
+Use `audio("audio/music.wav").play()` for music or sound effects. Use `say()` to play an existing recording and display the supplied text as a caption. Broadcascript does not generate speech from text.
+
 ```js
 const card = image("images/card.png");
 card.position(50, 100);
@@ -34,7 +38,7 @@ say("audio/001.mp3", "Welcome to the lab.");
 say("audio/002.mp3", "Here is today's project.", { delay: 0.1 });
 ```
 
-See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates the script before playback. Animation calls schedule work without waiting. Speech advances the cursor by the clip length. Playback runs until the last finite action ends. Looping music does not extend the timeline.
+See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates the script before playback. Animations and `play()` leave the timeline cursor in place. Each `say()` advances it by the clip length. Playback runs until the last finite action ends. Looping music does not extend the timeline.
 
 ## Recording and data
 
@@ -43,6 +47,8 @@ Use a dedicated scene collection with Studio Mode off and other outputs stopped.
 The local API key is protected with Windows DPAPI. Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
 
 ## 日本語
+
+Broadcascriptは、JavaScriptの台本に沿って画像を動かし、シーンを切り替え、用意した音声ファイルを再生するOBSプラグインです。BGMや効果音を字幕なしで流せます。`say()`を使うと、音声ファイルの再生に合わせて指定した字幕を表示できます。テキストから音声を生成する機能はありません。
 
 OBS Studio 33以降のWindows x64版に対応します。OBSを終了し、ZIP内の `broadcascript` フォルダーを `%ProgramData%\obs-studio\plugins` に展開します。ポータブル版ではOBS直下の `plugins` に展開します。
 
