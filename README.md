@@ -2,15 +2,37 @@
 
 Broadcascriptは、OBS Studioを動画制作ツールに変える無料のプラグインです。画像の動き、シーンの切り替え、音声の再生、字幕の表示などをJavaScriptで記述し、OBS上で再生・録画できます。内蔵AIに自然言語で演出を依頼することもできます。
 
-[ダウンロード](https://github.com/AllegroMoltoV/broadcascript/releases/latest) · [約30秒の紹介動画](https://youtu.be/sDZvakcQLuI) · [English](#english)
+[ダウンロード](https://github.com/AllegroMoltoV/broadcascript/releases/latest) · [English](#english)
 
 Windows x64版のOBS Studio 33以降に対応しています。操作画面は日本語です。
 
 内蔵AIを使う場合のみ、ご自身のOpenAI APIキーと利用料金が必要です。同意後、依頼時に会話、台本、プロジェクト内のテキスト・画像・動画の静止画、素材の情報、選択したOBSソースの情報をOpenAIに送ります。台本の編集、再生、録画はオフラインで行えます。
 
-[![Broadcascriptで紹介動画を録画している様子](.soko-kun/image.gif)](https://youtu.be/sDZvakcQLuI)
+![Broadcascriptで紹介動画を録画している様子](.soko-kun/image.gif)
 
-GIFをクリックすると、Broadcascriptで制作した紹介動画をYouTubeで再生できます。
+以下は、Broadcascriptを使って制作した動画の例です。
+
+[▶ Broadcascriptの紹介動画をYouTubeで見る](https://youtu.be/sDZvakcQLuI) · 約30秒
+
+## AIの利用料金の目安
+
+2026年12月14日、開発者が約30秒の紹介動画を2回制作しました。内蔵AIに画像の動きや字幕の調整を依頼し、プレビューを見ながら修正を重ねました。
+
+| 項目 | 初回 | 2回目 |
+| --- | ---: | ---: |
+| 制作時間 | 約29分 | 約23分 |
+| OpenAI APIへのリクエスト回数 | 16回 | 8回 |
+| OpenAI API利用料の試算 | 約0.13米ドル | 約0.08米ドル |
+
+実際の依頼例を2つ紹介します。
+
+> 字幕の背景に角丸黒背景透明度50%
+
+> カット2 カット3 は該当箇所をズームで止めの絵にしてほしい
+
+制作時間は、AIに初めて依頼してから録画が終わるまでの経過時間です。事前の素材準備と、公開用にBGMを追加して録り直した時間を含みません。
+
+利用料は、各制作時間帯のGPT-6.1 Terraの利用量と[OpenAIの公式料金表](https://developers.openai.com/api/docs/pricing)から試算しました。音声生成などの外部サービスの費用を除いています。同じ長さの動画でも、素材の量や依頼内容、修正回数によって料金が変わります。
 
 ## インストール
 
@@ -68,6 +90,20 @@ Turn OBS Studio into a video creation tool. Script animations, scene changes, au
 Requires OBS Studio 33 or later. The dock is in Japanese.
 
 Optional AI chat sends your request, conversation, script, project text, images, video stills, file metadata and selected OBS item information to OpenAI after consent. It uses your own API key. OpenAI API charges apply. Editing, playback and recording work offline.
+
+### AI chat costs
+
+On December 14, 2026, the developer made two versions of the 30-second demo. Requests included adding a translucent black background with rounded corners to captions and holding a close-up of the relevant area in shots 2 and 3.
+
+| Metric | First attempt | Second attempt |
+| --- | ---: | ---: |
+| Elapsed time | About 29 minutes | About 23 minutes |
+| OpenAI API requests | 16 | 8 |
+| Estimated OpenAI API cost | $0.13 | $0.08 |
+
+Elapsed time runs from the first AI request to the end of recording. It excludes advance asset preparation and the later recording with background music for YouTube.
+
+Estimates use GPT-6.1 Terra usage during each session and [OpenAI’s published rates](https://developers.openai.com/api/docs/pricing). They exclude other services such as voice generation. Costs vary with the assets, prompts, and number of revisions, even for videos of the same length.
 
 ### Installation and recording
 
