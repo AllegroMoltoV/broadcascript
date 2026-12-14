@@ -1,18 +1,75 @@
 # Broadcascript
 
+Broadcascriptは、製品の紹介動画や操作ガイドを作る人のための無料のOBSプラグインです。たとえば、アプリの操作を説明する音声に合わせて字幕を出し、ひとつの説明が終わるたびに次のスクリーンショットに切り替えられます。音声を録り直して長さが変わっても、字幕を消す時刻や画面を切り替える時刻を手で合わせ直す必要がありません。
+
+[ダウンロード](https://github.com/AllegroMoltoV/broadcascript/releases/latest) · [約30秒の紹介動画](https://youtu.be/sDZvakcQLuI) · [English](#english)
+
+Windows x64版のOBS Studio 33以降に対応しています。操作画面は日本語です。
+
+内蔵AIを使う場合のみ、ご自身のOpenAI APIキーと利用料金が必要です。同意後、依頼時に会話、台本、プロジェクト内のテキスト・画像・動画の静止画、素材の情報、選択したOBSソースの情報をOpenAIに送ります。台本の編集、再生、録画はオフラインで行えます。
+
+[![Broadcascriptで紹介動画を録画している様子](.soko-kun/image.gif)](https://youtu.be/sDZvakcQLuI)
+
+GIFをクリックすると、Broadcascriptで制作した紹介動画をYouTubeで再生できます。
+
+## インストール
+
+1. OBSを終了し、[最新版](https://github.com/AllegroMoltoV/broadcascript/releases/latest)の `broadcascript-windows-x64.zip` をダウンロードします。
+2. ZIP内の `broadcascript` フォルダーを丸ごと `%ProgramData%\obs-studio\plugins` に展開します。ポータブル版の展開先はOBS直下の `plugins` です。
+3. OBSを起動し、「ドック」から「Broadcascript」を開きます。
+
+## 最初の動画を作る
+
+### 素材の準備
+
+「新しいプロジェクトを作る」を選び、「素材」に画像や音声を追加します。映像や音声の素材には次のものを使えます。
+
+- PNG・JPEGの画像ファイル
+- WAV・MP3の音声ファイル
+- 「OBSから選択」で指定した既存のOBSソース
+
+### 台本の作成
+
+台本は、画像を表示する順番や音声を流すタイミングを指定するJavaScriptファイルです。「AIチャット」で作成を依頼する方法と、「スクリプト」で直接書く方法があります。
+
+たとえば、タイトル画像 `title.png`、設定画面の画像 `settings.png`、録音したセリフ `intro.mp3` を追加します。「AIチャット」を使う場合、「設定」でAPIキーを登録し、次の依頼をCtrl+Enterで送ります。
+
+> title.pngを表示して、intro.mp3を再生して。「設定画面を開きます」と字幕を出して、音声が終わったらsettings.pngに切り替えて2秒間表示して。
+
+同じ演出を直接書く場合、「スクリプト」に次の台本を貼り付けます。
+
+```js
+const title = image("images/title.png");
+title.show();
+say("audio/intro.mp3", "設定画面を開きます");
+title.hide();
+image("images/settings.png").show();
+wait(2);
+```
+
+`say()` は音声ファイルを再生し、その間だけ指定した字幕を表示します。字幕から音声を生成する機能はありません。BGMや効果音を字幕なしで流すには、`audio("audio/music.wav").play()` のように書きます。
+
+### プレビューと録画
+
+「再生」で画面の切り替わりと音量を確認してください。台本の変更は自動保存されます。外部エディタで `main.js` を保存した場合も、次の再生に反映されます。
+
+録画前にスタジオモードを解除し、ほかの出力を停止します。マイクやデスクトップ音声が混ざらないように録音トラックを確認してください。「録画」を押すと台本の先頭から収録し、最後の演出が終わると録画が止まります。保存先と形式にはOBSの録画設定を使います。
+
+共有ソースの音量やテキストを変更すると、ほかのシーンにも反映されます。制作専用のシーンコレクションを使ってください。
+
+画像の移動やフェード、BGMのループ再生などの例は、ドックの「?」から開ける[操作方法とコマンド一覧](docs/help.md)にあります。
+
+## English
+
+Broadcascript is a free OBS Studio plugin for people who make product demos and tutorials. Turn screenshots and recorded audio into a video with timed captions and scene changes. Cue a cut at the end of a voice clip and it stays in sync when you replace the recording.
+
+[Watch the 30-second demo made with Broadcascript](https://youtu.be/sDZvakcQLuI) · [Download for Windows x64](https://github.com/AllegroMoltoV/broadcascript/releases/latest)
+
+Requires OBS Studio 33 or later. The dock is in Japanese.
+
 Optional AI chat sends your request, conversation, script, project text, images, video stills, file metadata and selected OBS item information to OpenAI after consent. It uses your own API key. OpenAI API charges apply. Editing, playback and recording work offline.
 
-内蔵AIは任意です。初回同意後、依頼時に会話、スクリプト、プロジェクト内のテキスト、画像、動画の静止画、素材の基本情報、選択したOBSソースの情報をOpenAIに送ります。ご自身のAPIキーを使用し、API利用料金が発生します。編集・再生・録画をオフラインでも利用できます。
-
-![Broadcascript](.soko-kun/logo.png)
-
-A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and records it with OBS. Animate screenshots, switch scenes, and play your own audio clips with or without captions. Includes project skills for Codex and Claude Code. The dock is in Japanese.
-
-[![Broadcascript recording a video in OBS Studio](.soko-kun/image.gif)](https://youtu.be/sDZvakcQLuI)
-
-[Watch the 30-second demo on YouTube · 約30秒の紹介動画をYouTubeで見る](https://youtu.be/sDZvakcQLuI)
-
-## Installation
+### Installation and recording
 
 Before extracting the ZIP, verify its build provenance with GitHub CLI using `gh attestation verify broadcascript-windows-x64.zip --repo AllegroMoltoV/broadcascript --signer-workflow AllegroMoltoV/broadcascript/.github/workflows/windows.yml`. Check that the reported tag matches the release you chose.
 
@@ -23,7 +80,7 @@ Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugi
 3. Edit main.js in the Script tab or your editor. The dock saves automatically and compares conflicting edits. For optional AI chat, configure a key in Settings. Press Ctrl+Enter to send. AI edits are saved automatically unless the script changed during the request. External Codex and Claude Code skills are included in new projects.
 4. Play the script, check the preview and recording tracks, then record. Use the question mark button for [offline help](docs/help.md).
 
-## Example
+### Scripting
 
 Use `audio("audio/music.wav").play()` for music or sound effects. Use `say()` to play an existing recording and display the supplied text as a caption. Broadcascript does not generate speech from text.
 
@@ -40,26 +97,11 @@ say("audio/002.mp3", "Here is today's project.", { delay: 0.1 });
 
 See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates the script before playback. Animations and `play()` leave the timeline cursor in place. Each `say()` advances it by the clip length. Playback runs until the last finite action ends. Looping music does not extend the timeline.
 
-## Recording and data
+### Recording and data
 
 Use a dedicated scene collection with Studio Mode off and other outputs stopped. Check recording tracks, microphone, desktop audio and monitoring before recording. OBS may capture other active sources. The dock uses the current canvas, transition and recording profile. It temporarily adds media and can change existing scene items, including shared text. Do not edit those items during playback. An interrupted process cannot guarantee restoration. Real-time recording can drop frames.
 
 The local API key is protected with Windows DPAPI. Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
-
-## 日本語
-
-Broadcascriptは、JavaScriptの台本に沿って画像を動かし、シーンを切り替え、用意した音声ファイルを再生するOBSプラグインです。BGMや効果音を字幕なしで流せます。`say()`を使うと、音声ファイルの再生に合わせて指定した字幕を表示できます。テキストから音声を生成する機能はありません。
-
-OBS Studio 33以降のWindows x64版に対応します。OBSを終了し、ZIP内の `broadcascript` フォルダーを `%ProgramData%\obs-studio\plugins` に展開します。ポータブル版ではOBS直下の `plugins` に展開します。
-
-1. OBSの「ドック」からBroadcascriptを開き、「新しいプロジェクトを作る」を選びます。
-2. 「素材」で既存のOBSソースを選択します。画像や音声をファイル一覧にドロップして追加することもできます。
-3. 「スクリプト」で直接編集すると、自動保存されます。「AIチャット」を使う場合、初期設定後にCtrl+Enterで依頼します。AIの変更は自動保存されます。依頼後の手動編集が優先されます。
-4. 「再生」で映像と音声を確認し、「録画」で収録します。保存先と形式にはOBSの設定を使います。
-
-制作専用のシーンコレクションを使い、スタジオモードと他の出力を停止してください。マイクやデスクトップ音声の混入を防ぐため、録音トラックを確認してください。共有ソースの音量や本文の変更が他のシーンにも反映されます。
-
-「?」から[操作方法とコマンド一覧](docs/help.md)を開けます。
 
 ## Build and license
 
@@ -73,3 +115,5 @@ cmake --install build_x64 --config Release --prefix build_x64/package
 ```
 
 Broadcascript, the original icon and the recorded demonstration are distributed under [GPL-2.0-or-later](LICENSE). Build files are adapted from [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate). The worker includes [QuickJS-NG](https://github.com/quickjs-ng/quickjs) under the MIT license, included in the package. The plugin links to OBS, Qt and FFmpeg supplied with OBS. No paid features, mandatory external subscriptions or restricted media are bundled.
+
+[Release notes / 更新履歴](https://github.com/AllegroMoltoV/broadcascript/releases)
