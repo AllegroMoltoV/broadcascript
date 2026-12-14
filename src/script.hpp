@@ -102,17 +102,21 @@ struct Timeline {
 	std::vector<Event> events;
 	double end = 0;
 	QString captionKey;
+	QJsonValue style;
 	void compile(QString exe, QByteArray library, QByteArray script, const Media &media)
 	{
 		QByteArray program =
 			"(()=>{'use strict';const lengths=" +
 			QJsonDocument(media.lengths).toJson(QJsonDocument::Compact) + ";\n" + library +
-			"\nFunction('source','image','audio','say','wait','at','parallel','scene','captions'," +
+			"\nFunction('source','image','audio','say','wait','at','parallel','scene','captions','captionStyle'," +
 			QJsonDocument(QJsonArray{QString::fromUtf8(script)}).toJson(QJsonDocument::Compact) +
-			"[0])(source,image,audio,say,wait,at,parallel,scene,captions);\nreturn JSON.stringify({events,captionKey,end:Math.max(cursor,end)});})()";
+			"[0])(source,image,audio,say,wait,at,parallel,scene,captions,captionStyle);\nreturn JSON.stringify({events,captionKey,style,end:Math.max(cursor,end)});})()";
 		auto raw = evaluate(QDir::toNativeSeparators(exe).toStdWString(), program.toStdString());
 		auto out = QJsonDocument::fromJson(QByteArray::fromStdString(raw)).object();
 		captionKey = out["captionKey"].toString();
+		style = out["style"];
+		require(style.isNull() || (style.isObject() && captionKey.isEmpty()),
+			"captionStyleは標準字幕で使用してください。captionsとの併用はできません。");
 		auto seq = out["events"].toArray();
 		end = out["end"].toDouble(-1);
 		require(end >= 0 && !seq.empty(), "台本に有効な操作がありません");

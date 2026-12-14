@@ -1,0 +1,74 @@
+name: Windows
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and package
+        run: |
+          cmake -S . -B build_x64 -G "Visual Studio 17 2022" -A x64
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build build_x64 --config Release --target broadcascript broadcascript-js sandbox-test bc-integration
+          if ($LASTEXITCODE) { exit 1 }
+          ctest --test-dir build_x64 -C Release --output-on-failure --no-tests=error
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --install build_x64 --config Release --prefix build_x64/package
+          if ($LASTEXITCODE) { exit 1 }
+          Compress-Archive build_x64/package/broadcascript broadcascript-windows-x64.zip
+      - name: Record with OBS Studio and verify motion, captions and audio
+        run: |
+          Invoke-WebRequest https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip -OutFile obs.zip
+          Invoke-WebRequest https://files.pythonhosted.org/packages/2c/c6/fa760e12a2483469e2bf5058c5faff664acf66cadb4df2ad6205b016a73d/imageio_ffmpeg-0.6.0-py3-none-win_amd64.whl -OutFile media.zip
+          if ((Get-FileHash media.zip).Hash -ne '02fa47c83703c37df6bfe4896aab339013f62bf02c5ebf2dce6da56af04ffc0a') { throw 'FFmpeg checksum' }
+          Expand-Archive media.zip media
+          $ffmpeg = (Get-Item media/imageio_ffmpeg/binaries/ffmpeg*.exe).FullName
+          $root = "$env:RUNNER_TEMP/bc"
+          . ./tests/portable.ps1 $root obs.zip broadcascript-windows-x64.zip $ffmpeg
+          $bin = "$root/obs/bin/64bit"
+          try {
+            $obs = Start-Process "$bin/obs64.exe" -WorkingDirectory $bin -ArgumentList '--portable','--multi','--disable-updater','--disable-shutdown-check' -PassThru
+            if (!$obs.WaitForExit(90000) -or $obs.ExitCode) { throw 'OBS failed or timed out' }
+            if (!(Select-String -Path "$root/obs/config/obs-studio/logs/*.txt" -Pattern 'BC TEST finished' -Quiet)) { throw 'Recording did not complete' }
+            python tests/recording.py $ffmpeg $root verify
+            if ($LASTEXITCODE) { throw 'Recording failed verification' }
+          } finally {
+            Get-Content "$root/obs/config/obs-studio/logs/*.txt"
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: windows
+          path: broadcascript-windows-x64.zip
+          if-no-files-found: error
+  draft:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: broadcascript-windows-x64.zip
+      - name: Verify provenance and create draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip=broadcascript-windows-x64.zip
+          gh attestation verify "$zip" -R "$GITHUB_REPOSITORY" --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/windows.yml" --format json > verified.json
+          jq -e --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" 'any(.[].verificationResult.statement.predicate.runDetails.metadata; .invocationId == $run)' verified.json
+          gh release create "$GITHUB_REF_NAME" "$zip" -R "$GITHUB_REPOSITORY" --verify-tag --draft --title "Broadcascript $GITHUB_REF_NAME" --notes "Windows x64 · OBS Studio 33 · Japanese dock. Optional AI chat uses your own paid OpenAI API key. See README for setup and data handling."

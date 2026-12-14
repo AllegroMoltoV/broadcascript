@@ -1,0 +1,9 @@
+# 006 WindowsのDPAPIでAPIキーを暗号化して保存する
+
+2026年12月13日採用
+
+OBSの起動ごとにAPIキーを入力する手間を省き、プロジェクトを共有してもキーが付属しないようにする。Broadcascriptの設定画面でキーを登録、変更、削除できるようにする。
+
+Windowsの[DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)をユーザー単位で使う。同じPCの全ユーザーが復号できる `CRYPTPROTECT_LOCAL_MACHINE` を指定しない。通常、復号には保存時と同じPCとWindowsユーザーが必要になる。同じユーザー権限で動く別のプログラムからのアクセスを防ぐ仕組みではない。
+
+暗号化したキーをプロジェクトフォルダーの外にあるBroadcascript専用の設定領域に保存する。他のプラグインとキーを共有しない。設定画面からの削除はこのPCでの保存と利用を終了する操作で、OpenAI側のキーを失効させる操作とは異なる。
