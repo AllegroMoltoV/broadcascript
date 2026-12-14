@@ -12,6 +12,8 @@ A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and record
 
 ## Installation
 
+Before extracting the ZIP, verify its build provenance with GitHub CLI using `gh attestation verify broadcascript-windows-x64.zip --repo AllegroMoltoV/broadcascript --signer-workflow AllegroMoltoV/broadcascript/.github/workflows/windows.yml`. Check that the reported tag matches the release you chose.
+
 Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugins` or under `plugins` in a portable OBS installation. Keep the directory structure, including the isolated worker. The main module is `broadcascript/broadcascript.dll`. Restart OBS and open **Docks → Broadcascript**.
 
 1. Create a project or open an existing folder containing main.js, images and audio.
