@@ -2,6 +2,6 @@
   "name": "Broadcascript",
   "os": ["windows"],
   "paidFeatures": false,
-  "paidServices": [],
+  "paidServices": ["OpenAI API"],
   "restrictedAssets": false
 }

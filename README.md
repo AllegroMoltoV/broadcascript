@@ -1,5 +1,9 @@
 # Broadcascript
 
+Optional AI chat sends your request, conversation, script, project text, images, video stills, file metadata and selected OBS item information to OpenAI after consent. It uses your own API key. OpenAI API charges apply. Editing, playback and recording work offline.
+
+内蔵AIは任意です。初回同意後、依頼時に会話、スクリプト、プロジェクト内のテキスト、画像、動画の静止画、素材の基本情報、選択したOBSソースの情報をOpenAIに送ります。ご自身のAPIキーを使用し、API利用料金が発生します。編集・再生・録画をオフラインでも利用できます。
+
 ![Broadcascript](.soko-kun/logo.png)
 
 A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and records it with OBS. Animate screenshots, switch scenes and sync captions to local narration clips. Includes project skills for Codex and Claude Code. The dock is in Japanese.
@@ -10,10 +14,10 @@ A Windows x64 dock for OBS Studio 33 that plays a JavaScript timeline and record
 
 Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugins` or under `plugins` in a portable OBS installation. Keep the directory structure, including the isolated worker. The main module is `broadcascript/broadcascript.dll`. Restart OBS and open **Docks → Broadcascript**.
 
-1. Choose an empty local directory with **作品を開く / 作成**. Use a separate folder for each project. The dock creates `main.js`, two media folders and two project-local skills.
-2. Add PNG or JPEG files to `images/` and WAV or MP3 clips to `audio/`. Use direct children only. Click **素材更新** to refresh `scene.json`.
-3. Edit the script in the dock or open the project directory in Codex or Claude Code. Invoke `$broadcascript` or `/broadcascript` with your intended motion and a transcript matched to each narration file. **AIに依頼** copies a starter prompt.
-4. Use **検証** to validate, **再生** to preview, **停止** to stop, and **録画** to start playback with recording. These actions save the script. External edits are reloaded when the editor is clean. Keep a copy of unsaved edits before reopening a conflicting file.
+1. Create a project or open an existing folder containing main.js, images and audio.
+2. Select existing OBS items in the Assets tab or drop local files into its file list. Use PNG/JPEG images and WAV/MP3 audio. Project text and video stills are available as AI references.
+3. Edit main.js in the Script tab or your editor. The dock saves automatically and compares conflicting edits. For optional AI chat, configure a key in Settings. Press Ctrl+Enter to send. AI edits are saved automatically unless the script changed during the request. External Codex and Claude Code skills are included in new projects.
+4. Play the script, check the preview and recording tracks, then record. Use the question mark button for [offline help](docs/help.md).
 
 ## Example
 
@@ -34,18 +38,20 @@ See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates
 
 Use a dedicated scene collection with Studio Mode off and other outputs stopped. Check recording tracks, microphone, desktop audio and monitoring before recording. OBS may capture other active sources. The dock uses the current canvas, transition and recording profile. It temporarily adds media and can change existing scene items, including shared text. Do not edit those items during playback. An interrupted process cannot guarantee restoration. Real-time recording can drop frames.
 
-The plugin sends no project data to an AI service. Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
+The local API key is protected with Windows DPAPI. Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
 
 ## 日本語
 
 OBS Studio 33以降のWindows x64版に対応します。OBSを終了し、ZIP内の `broadcascript` フォルダーを `%ProgramData%\obs-studio\plugins` に展開します。ポータブル版ではOBS直下の `plugins` に展開します。
 
-1. OBSの「ドック」からBroadcascriptを開きます。「作品を開く / 作成」で空のフォルダーを選びます。
-2. `images` にPNG・JPEG画像、`audio` にWAV・MP3音声を入れ、「素材更新」を押します。
-3. 「AIに依頼」で依頼文をコピーします。CodexまたはClaude Codeで作品フォルダーを開き、依頼文に演出と音声ごとの原稿を添えます。エディタで直接編集することもできます。
-4. 「検証」と「再生」で映像を確認します。マイクやデスクトップ音声の混入を防ぐため、録画トラックを確認してから「録画」を押します。
+1. OBSの「ドック」からBroadcascriptを開き、「新しいプロジェクトを作る」を選びます。
+2. 「素材」で既存のOBSソースを選択します。画像や音声をファイル一覧にドロップして追加することもできます。
+3. 「スクリプト」で直接編集すると、自動保存されます。「AIチャット」を使う場合、初期設定後にCtrl+Enterで依頼します。AIの変更は自動保存されます。依頼後の手動編集が優先されます。
+4. 「再生」で映像と音声を確認し、「録画」で収録します。保存先と形式にはOBSの設定を使います。
 
-制作専用のシーンコレクションを使い、スタジオモードと他の出力を停止してください。再生中の素材変更を避けてください。AIに渡す作品フォルダーにはシーン名や素材名も含まれます。
+制作専用のシーンコレクションを使い、スタジオモードと他の出力を停止してください。マイクやデスクトップ音声の混入を防ぐため、録音トラックを確認してください。共有ソースの音量や本文の変更が他のシーンにも反映されます。
+
+「?」から[操作方法とコマンド一覧](docs/help.md)を開けます。
 
 ## Build and license
 

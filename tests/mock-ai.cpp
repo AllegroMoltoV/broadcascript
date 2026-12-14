@@ -1,0 +1,47 @@
+#include <QtCore/QtCore>
+#include <stdexcept>
+namespace bc {
+QByteArray protectKey(QByteArray, bool)
+{
+	throw std::runtime_error("Mock only");
+}
+QByteArray requestAI(QByteArray key, const QByteArray &payload)
+{
+	if (key != "bc-test-only" || !payload.contains("captionStyle"))
+		throw std::runtime_error("Invalid test input");
+	auto body = QJsonDocument::fromJson(payload).object();
+	auto task = body["input"]
+			    .toArray()
+			    .first()
+			    .toObject()["content"]
+			    .toArray()
+			    .last()
+			    .toObject()["text"]
+			    .toString()
+			    .section("Request:\n", -1);
+	QThread::msleep(850);
+	QString script = "image(\"images/card.png\").show();wait(2);";
+	QString msg = "画像を2秒間表示します。";
+	if (task == "question") {
+		script.clear();
+		msg = "開始時刻を教えてください。";
+	}
+	if (task == "empty") {
+		script.clear();
+		msg.clear();
+	}
+	if (task == "fail")
+		throw std::runtime_error("Mock failure");
+	if (task == "edit")
+		script = R"js(captionStyle({size:40,background:{radius:12,opacity:0.5}});
+image("images/card.png").position(420,110).show();
+wait(0.5);
+say("audio/a.wav","Updated script");
+wait(0.5);)js";
+	QJsonObject draft{{"message", msg}, {"script", script}};
+	QJsonObject part{{"type", "output_text"}, {"text", QString::fromUtf8(QJsonDocument(draft).toJson())}};
+	return QJsonDocument(QJsonObject{{"status", "completed"},
+					 {"output", QJsonArray{QJsonObject{{"content", QJsonArray{part}}}}}})
+		.toJson();
+}
+} // namespace bc

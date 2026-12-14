@@ -2,6 +2,12 @@
 const events = [];
 let cursor = 0;
 let captionKey = "";
+let style = null;
+function captionStyle(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value) || style)
+        throw Error("Specify captionStyle once with an object");
+    style = value;
+}
 function captions(key) { captionKey = key; }
 function seconds(value) {
     if (!Number.isFinite(value) || value < 0) throw Error("Invalid time: " + value);

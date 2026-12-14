@@ -2,6 +2,7 @@
 #include <obs.hpp>
 #include <obs-frontend-api.h>
 #include "audio.hpp"
+#include "captions.hpp"
 
 namespace bc {
 inline QString nameOf(obs_source_t *s)
@@ -16,6 +17,18 @@ struct Inventory {
 	QMap<QString, OBSSource> scenes;
 	QMap<QString, OBSSceneItem> items;
 	QJsonArray list;
+	void restrictTo(const QSet<QString> &selected)
+	{
+		QJsonArray visible;
+		for (const auto &v : list) {
+			const auto key = v.toObject().value("key").toString();
+			if (selected.contains(key))
+				visible.append(v);
+			else
+				items.remove(key);
+		}
+		list = visible;
+	}
 	QJsonObject json(const Media &media)
 	{
 		obs_video_info vi{};
@@ -50,6 +63,8 @@ struct Inventory {
 								    {"name", nameOf(source)},
 								    {"key", key},
 								    {"type", kind(source)},
+								    {"width", int(obs_source_get_width(source))},
+								    {"height", int(obs_source_get_height(source))},
 								    {"x", tr.pos.x},
 								    {"y", tr.pos.y},
 								    {"sx", tr.scale.x},
@@ -152,6 +167,8 @@ struct Player {
 	bool switched = false;
 	QString captionKey;
 	QString displayed;
+	std::unique_ptr<CaptionStyle> style;
+	CaptionCanvas *canvas = nullptr;
 	Layer &attach(QString key, obs_source_t *s, bool audio)
 	{
 		require(s, "ソースを作成できません " + key);
@@ -166,12 +183,25 @@ struct Player {
 		}
 		return l;
 	}
-	void prepare(const QString &dir, const QString &data, const QByteArray &js)
+	void compile(const QString &dir, const QString &data, const QByteArray &js)
 	{
 		require(original.Get() != nullptr, "シーンを選択してください");
 		media.scan(dir, true);
 		track.prepare(media);
 		timeline.compile(data + "/../broadcascript-js.exe", readFile(data + "/timeline.js"), js, media);
+		if (timeline.style.isObject()) {
+			obs_video_info video{};
+			obs_get_video_info(&video);
+			style = std::make_unique<CaptionStyle>(timeline.style.toObject(), video.base_width,
+							       video.base_height);
+			for (auto &e : timeline.events)
+				if (e.op == "say")
+					style->draw(e.text, nullptr);
+		}
+	}
+	void prepare(const QSet<QString> &selected)
+	{
+		inv.restrictTo(selected);
 		scenes << nameOf(original);
 		bool captions = false;
 		captionKey = timeline.captionKey;
@@ -236,6 +266,14 @@ struct Player {
 					"切り替え先にも字幕ソースを表示してください " + name);
 				cap.items.emplace_back(it, false);
 			}
+		} else if (captions && style) {
+			OBSSourceAutoRelease src =
+				obs_source_create_private("broadcascript_captions", "Broadcascript Captions", nullptr);
+			auto &layer = attach("", src, false);
+			canvas = static_cast<CaptionCanvas *>(obs_obj_get_data(src));
+			require(canvas, "字幕を初期化できません");
+			for (auto &it : layer.items)
+				obs_sceneitem_set_visible(it.ref, true);
 		} else if (captions) {
 			OBSDataAutoRelease settings = obs_data_create();
 			OBSDataAutoRelease font = obs_data_create();
@@ -313,7 +351,10 @@ struct Player {
 					auto t = now - e.t;
 					auto text = t >= e.x && t < e.dt - e.y ? e.text : QString();
 					if (displayed != text) {
-						setText(cap.source, text);
+						if (style)
+							style->draw(text, canvas);
+						else
+							setText(cap.source, text);
 						displayed = text.isEmpty() ? QStringLiteral("") : text;
 					}
 				}
