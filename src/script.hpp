@@ -8,6 +8,9 @@ extern "C" {
 }
 
 namespace bc {
+inline constexpr char noScriptActions[] = "スクリプトに有効な操作がありません";
+inline constexpr char invalidScriptDuration[] = "スクリプトの再生時間を確認してください";
+
 inline void require(bool ok, const QString &why)
 {
 	if (!ok)
@@ -119,7 +122,7 @@ struct Timeline {
 			"captionStyleは標準字幕で使用してください。captionsとの併用はできません。");
 		auto seq = out["events"].toArray();
 		end = out["end"].toDouble(-1);
-		require(end >= 0 && !seq.empty(), "台本に有効な操作がありません");
+		require(end >= 0 && !seq.empty(), noScriptActions);
 		for (const auto &v : seq) {
 			auto o = v.toObject();
 			auto num = [&](QString name) {
@@ -169,7 +172,7 @@ struct Timeline {
 		}
 		for (double t : tails)
 			end = std::max(end, t);
-		require(end > 0 && end <= double(INT_MAX) / 1000, "台本の再生時間を確認してください");
+		require(end > 0 && end <= double(INT_MAX) / 1000, invalidScriptDuration);
 	}
 };
 } // namespace bc
