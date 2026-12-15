@@ -120,6 +120,7 @@ class Dock : public QWidget {
 	std::future<QJsonObject> result;
 	quint64 version = 0, requestVersion = 0;
 	bool sending = false, blocked = false, dirty = false, promptDirty = false;
+	bool followChat = true, startFailed = false;
 
 	QJsonObject inventory;
 	QString file() const { return root + "/main.js"; }
@@ -168,7 +169,8 @@ class Dock : public QWidget {
 			}
 		} catch (const std::exception &) {
 		}
-		throw std::runtime_error("AIチャットの下書きを復元できません。保存時と同じWindowsアカウントで開き、読み取り権限を確認してください。");
+		throw std::runtime_error(
+			"AIチャットの下書きを復元できません。保存時と同じWindowsアカウントで開き、読み取り権限を確認してください。");
 	}
 	void savePrompt()
 	{
@@ -182,7 +184,8 @@ class Dock : public QWidget {
 			else
 				saveFile(path, protectLocalData(prompt->toPlainText().toUtf8(), true));
 		} catch (const std::exception &) {
-			throw std::runtime_error("AIチャットの下書きを保存できません。入力内容を別の場所にコピーし、OBSの設定フォルダーの書き込み権限と空き容量を確認してください。");
+			throw std::runtime_error(
+				"AIチャットの下書きを保存できません。入力内容を別の場所にコピーし、OBSの設定フォルダーの書き込み権限と空き容量を確認してください。");
 		}
 		promptDirty = false;
 	}
@@ -194,7 +197,16 @@ class Dock : public QWidget {
 		prompt->setTextCursor(cursor);
 		prompt->setFocus();
 	}
-	void message(QString s) { status->setText(s); }
+	void message(QString s)
+	{
+		startFailed = false;
+		status->setText(s);
+	}
+	void scriptUpdated()
+	{
+		if (startFailed)
+			message("待機中");
+	}
 	void error(QString msg, bool script = false)
 	{
 		auto box = new QMessageBox(QMessageBox::Warning, script ? "再生できません" : "Broadcascript", msg,
@@ -254,6 +266,7 @@ class Dock : public QWidget {
 		saved = value;
 		editor->setPlainText(QString::fromUtf8(value));
 		editor->resetCheck();
+		scriptUpdated();
 		dirty = false;
 		++version;
 		blocked = false;
@@ -310,6 +323,7 @@ class Dock : public QWidget {
 				saved = ours;
 			}
 			dirty = false;
+			scriptUpdated();
 			fileState->setText("保存済み");
 			if (blocked) {
 				blocked = false;
@@ -387,28 +401,44 @@ class Dock : public QWidget {
 		settings->setValue(selectionKey(), QStringList(selected.begin(), selected.end()));
 		refresh();
 	}
-	void addFiles(QStringList paths)
+	void addFile(const QString &path)
 	{
-		for (auto path : paths) {
-			QFileInfo f(path);
-			auto sub = category(f.suffix());
-			require(!sub.isEmpty() && f.isFile() && !f.isSymLink(),
-				"このファイルを追加できません。ヘルプの対応形式を確認し、リンク先の実ファイルを選んでください。対象　" +
-					f.fileName());
-			auto dir = root + "/" + sub;
-			require(QDir().mkpath(dir) && QDir(dir).canonicalPath() == dir,
-				"素材の保存先を作成できません。プロジェクト内のフォルダーと書き込み権限を確認してください。");
-			auto dest = dir + "/" + f.fileName();
-			if (f.absoluteFilePath() == dest)
-				continue;
-			require(!QFile::exists(dest),
-				"同名のファイルがあるため追加できません。追加するファイルの名前を変えてください。対象　" +
-					f.fileName());
-			require(QFile::copy(path, dest),
-				"ファイルをコピーできません。プロジェクトの書き込み権限と空き容量を確認してください。対象　" +
-					f.fileName());
+		QFileInfo f(path);
+		auto sub = category(f.suffix());
+		require(!sub.isEmpty() && f.isFile() && !f.isSymLink(),
+			"このファイルを追加できません。ヘルプの対応形式を確認し、リンク先の実ファイルを選んでください。対象　" +
+				f.fileName());
+		auto dir = root + "/" + sub;
+		require(QDir().mkpath(dir) && QDir(dir).canonicalPath() == dir,
+			"素材の保存先を作成できません。プロジェクト内のフォルダーと書き込み権限を確認してください。");
+		auto dest = dir + "/" + f.fileName();
+		if (f.absoluteFilePath() == dest)
+			return;
+		require(!QFile::exists(dest),
+			"同名のファイルがあるため追加できません。追加するファイルの名前を変えてください。対象　" +
+				f.fileName());
+		require(QFile::copy(path, dest),
+			"ファイルをコピーできません。プロジェクトの書き込み権限と空き容量を確認してください。対象　" +
+				f.fileName());
+	}
+	void addFiles(const QStringList &paths)
+	{
+		QStringList added, failed;
+		for (const auto &path : paths) {
+			try {
+				addFile(path);
+				added << QFileInfo(path).fileName();
+			} catch (const std::exception &ex) {
+				failed << QString::fromUtf8(ex.what());
+			}
 		}
 		refresh();
+		if (!failed.isEmpty()) {
+			QString result;
+			if (!added.isEmpty())
+				result = "プロジェクトにあるファイル\n" + added.join("\n") + "\n\n";
+			error(result + "追加できなかったファイル\n" + failed.join("\n"));
+		}
 	}
 	void pick()
 	{
@@ -481,6 +511,7 @@ class Dock : public QWidget {
 	{
 		history.clear();
 		chat->clear();
+		followChat = true;
 		intro->show();
 		++version;
 	}
@@ -623,8 +654,6 @@ class Dock : public QWidget {
 	}
 	void post(QString msg, bool user = false)
 	{
-		auto bar = chat->verticalScrollBar();
-		bool follow = user || bar->value() >= bar->maximum();
 		QTextCursor c(chat->document());
 		c.movePosition(QTextCursor::End);
 		QTextBlockFormat block;
@@ -651,8 +680,6 @@ class Dock : public QWidget {
 		c.insertText(user ? "あなた" : "Broadcascript", h);
 		c.insertBlock(QTextBlockFormat());
 		c.insertText(msg, QTextCharFormat());
-		if (follow)
-			bar->setValue(bar->maximum());
 	}
 	void startRequest()
 	{
@@ -825,8 +852,6 @@ class Dock : public QWidget {
 		require(!obs_frontend_preview_program_mode_active(),
 			"スタジオモードでは再生・録画を開始できません。OBSの「スタジオモード」を押して解除してください。");
 		save();
-		auto p = std::make_unique<Player>();
-		p->compile(root, data, saved);
 		if (record && settings->value("confirm", true).toBool()) {
 			auto confirmedVersion = version;
 			auto mask = config_get_uint(output.profile, output.section,
@@ -851,7 +876,7 @@ class Dock : public QWidget {
 					.arg(vi.output_height)
 					.arg(vi.fps_den ? double(vi.fps_num) / vi.fps_den : 0);
 			QMessageBox dialog(QMessageBox::Question, "録画を開始",
-					   details + "再生時間　" + durationText(p->timeline.end) + "\n\n" + msg,
+					   details + "「録画開始」を押した時点の画像と音声を使います。\n\n" + msg,
 					   QMessageBox::Yes | QMessageBox::Cancel, this);
 			dialog.setTextFormat(Qt::PlainText);
 			dialog.button(QMessageBox::Yes)->setText("録画開始");
@@ -866,6 +891,8 @@ class Dock : public QWidget {
 			require(!obs_frontend_recording_active() && !obs_frontend_streaming_active(),
 				"別の出力が始まったため録画を中止しました。OBSで出力を終了してから録画をやり直してください。");
 		}
+		auto p = std::make_unique<Player>();
+		p->compile(root, data, saved);
 		p->prepare(selected);
 		recordAfterPrepare = record;
 		firstFrame = true;
@@ -1044,8 +1071,10 @@ class Dock : public QWidget {
 					"スクリプトを実行できません。以下の内容を確認し、スクリプトを修正して再生してください。\n\n");
 			if (state != Idle)
 				halt(msg);
-			else
+			else {
 				message("開始できません");
+				startFailed = true;
+			}
 			error(msg, script);
 		}
 	}
@@ -1116,6 +1145,13 @@ class Dock : public QWidget {
 		ai->addWidget(chat, 1);
 		chat->setOpenLinks(false);
 		chat->setObjectName("conversation");
+		auto scroll = chat->verticalScrollBar();
+		connect(scroll, &QScrollBar::valueChanged, this,
+			[this, scroll](int value) { followChat = value == scroll->maximum(); });
+		connect(scroll, &QScrollBar::rangeChanged, this, [this, scroll](int, int last) {
+			if (followChat)
+				scroll->setValue(last);
+		});
 		waiting->setObjectName("waiting");
 		waiting->setWordWrap(true);
 		waiting->hide();
