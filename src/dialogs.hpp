@@ -12,10 +12,11 @@ inline int compareScripts(QWidget *parent, QString left, QString right, const QS
 {
 	QDialog dialog(parent);
 	dialog.setObjectName("conflict");
-	dialog.setWindowTitle("スクリプトの変更が競合しています");
+	dialog.setWindowTitle(loc("スクリプトの変更が競合しています", "Conflicting script changes"));
 	auto layout = new QVBoxLayout(&dialog);
 	auto note = new QLabel(warning.isEmpty()
-				       ? "残す内容を選んでください。「閉じる」で選択を保留し、次回も比較できます。"
+				       ? loc("残す内容を選んでください。「閉じる」で選択を保留し、次回も比較できます。",
+					     "Choose which version to keep. Close to decide later.")
 				       : warning);
 	note->setWordWrap(true);
 	layout->addWidget(note);
@@ -32,8 +33,8 @@ inline int compareScripts(QWidget *parent, QString left, QString right, const QS
 		col->addWidget(view);
 		return view;
 	};
-	auto a = code("OBSで編集中", left);
-	auto b = code("外部で保存済み", right);
+	auto a = code(loc("OBSで編集中", "Editing in OBS"), left);
+	auto b = code(loc("外部で保存済み", "Saved externally"), right);
 	auto l = left.split('\n'), r = right.split('\n');
 	qsizetype head = 0, tail = 0, n = std::min(l.size(), r.size());
 	while (head < n && l[head] == r[head])
@@ -62,18 +63,19 @@ inline int compareScripts(QWidget *parent, QString left, QString right, const QS
 		button->setAutoDefault(false);
 		QObject::connect(button, &QPushButton::clicked, &dialog, [&dialog, result] { dialog.done(result); });
 	};
-	add("閉じる", "cancel", 0);
-	add("外部の内容を使う", "useDisk", 2);
-	add("OBSの内容を使う", "useEditor", 1);
+	add(loc("閉じる", "Close"), "cancel", 0);
+	add(loc("外部の内容を使う", "Use external version"), "useDisk", 2);
+	add(loc("OBSの内容を使う", "Use OBS version"), "useEditor", 1);
 	dialog.resize(880, 530);
 	return dialog.exec();
 }
 inline void showHelp(QWidget *parent, QString data)
 {
-	auto raw = QString::fromUtf8(readFile(data + "/help.md"));
+	auto raw = QString::fromUtf8(readFile(data + loc("/help.md", "/help.en.md")));
+	raw.replace("\r\n", "\n");
 	auto dialog = new QDialog(parent);
 	dialog->setObjectName("helpDialog");
-	dialog->setWindowTitle("Broadcascript ヘルプ");
+	dialog->setWindowTitle(loc("Broadcascript ヘルプ", "Broadcascript Help"));
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	auto col = new QVBoxLayout(dialog);
 	auto row = new QHBoxLayout;
@@ -87,7 +89,7 @@ inline void showHelp(QWidget *parent, QString data)
 	view->setOpenLinks(false);
 	row->addWidget(view, 1);
 	auto copy = new QMenu(dialog);
-	auto choose = action(col, "使用例をコピー");
+	auto choose = action(col, loc("使用例をコピー", "Copy example"));
 	choose->setMenu(copy);
 	QStringList pages;
 	for (auto page : raw.split(QRegularExpression("(?m)^# "), Qt::SkipEmptyParts)) {
@@ -95,7 +97,7 @@ inline void showHelp(QWidget *parent, QString data)
 			continue;
 		auto topic = page.section('\n', 0, 0);
 		list->addItem(topic);
-		if (topic == "コマンド一覧") {
+		if (topic == loc("コマンド一覧", "Commands")) {
 			auto sections = page.split(QRegularExpression("(?m)^## "));
 			pages << "# " + sections.takeFirst();
 			for (auto section : sections) {
@@ -106,8 +108,9 @@ inline void showHelp(QWidget *parent, QString data)
 		}
 		pages << "# " + page;
 	}
-	require(!pages.isEmpty(), "ヘルプの目次を読み込めません。");
-	pages.last() = QString("# Broadcascript\n\nバージョン " BROADCA_VERSION);
+	require(!pages.isEmpty(), loc("ヘルプの目次を読み込めません。", "Could not read the help contents."));
+	pages.last() = QString(
+		loc("# Broadcascript\n\nバージョン " BROADCA_VERSION, "# Broadcascript\n\nVersion " BROADCA_VERSION));
 	QObject::connect(list, &QListWidget::currentRowChanged, dialog, [=](int i) {
 		if (i < 0)
 			return;

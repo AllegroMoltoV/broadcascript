@@ -5,12 +5,15 @@ let captionKey = "";
 let style = null;
 function captionStyle(value) {
     if (!value || typeof value !== "object" || Array.isArray(value) || style)
-        throw Error("字幕の書式を設定できません。captionStyleを1回だけ呼び、設定をオブジェクトで渡してください。");
+        throw Error(japanese ? "字幕の書式を設定できません。captionStyleを1回だけ呼び、設定をオブジェクトで渡してください。" :
+            "Call captionStyle only once and pass an object with the caption settings.");
     style = value;
 }
 function captions(key) { captionKey = key; }
 function seconds(value) {
-    if (!Number.isFinite(value) || value < 0) throw Error("時間の指定が無効です。0以上の秒数を指定してください。入力値　" + value);
+    if (!Number.isFinite(value) || value < 0) throw Error((japanese ?
+        "時間の指定が無効です。0以上の秒数を指定してください。入力値　" :
+        "Time must be a nonnegative number of seconds. Received ") + value);
     return value;
 }
 function wait(dt) { cursor += seconds(dt); }
@@ -61,7 +64,9 @@ function say(file, text, {delay=0, trim=0}={}) {
     const dt = lengths[file];
     // Let the player report unavailable media separately from script errors.
     if (!(dt>0)) return emit("say", file);
-    if (!text || seconds(delay)+seconds(trim)>=dt) throw Error("字幕の文字列または表示時間が無効です。字幕を入力し、delayとtrimの合計を音声より短くしてください。対象　"+file);
+    if (!text || seconds(delay)+seconds(trim)>=dt) throw Error((japanese ?
+        "字幕の文字列または表示時間が無効です。字幕を入力し、delayとtrimの合計を音声より短くしてください。対象　" :
+        "Enter a caption and keep delay plus trim shorter than the audio duration. Check ") + file);
     emit("say",file,dt,delay,trim,"linear",text);
     wait(dt);
 }

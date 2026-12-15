@@ -18,7 +18,8 @@ inline Samples decode(const QString &path, const QString &name)
 	Resource<AVFormatContext, avformat_close_input> file;
 	auto fmt = av_find_input_format(path.endsWith(".wav") ? "wav" : "mp3");
 	const QString why =
-		"音声を再生できません。WAVまたはMP3で書き出し直し、プロジェクトのaudioフォルダーで差し替えてください。対象　" +
+		loc("音声を再生できません。WAVまたはMP3で書き出し直し、プロジェクトのaudioフォルダーで差し替えてください。対象　",
+		    "Cannot play this file. Export it as WAV or MP3 and replace it in the project's audio folder.\n") +
 		name;
 	require(fmt && avformat_open_input(&file.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(file.p, nullptr) >= 0,
@@ -108,7 +109,8 @@ struct Track {
 		if (!voices.isEmpty()) {
 			src = obs_source_create_private("broadcascript_track", "Broadcascript Audio", nullptr);
 			require(src.Get() != nullptr,
-				"音声出力を準備できません。OBSの音声設定を確認し、OBSを再起動してください。");
+				loc("音声出力を準備できません。OBSの音声設定を確認し、OBSを再起動してください。",
+				    "Could not prepare audio output. Check the audio settings and restart OBS."));
 		}
 	}
 	void send(double time, const Timeline &tl)
