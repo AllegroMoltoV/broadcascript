@@ -4,9 +4,11 @@ Broadcascriptは、OBS Studioを動画制作ツールに変える無料のプラ
 
 [ダウンロード](https://github.com/AllegroMoltoV/broadcascript/releases/latest) · [English](#english)
 
-Windows x64版のOBS Studio 33以降に対応しています。操作画面は日本語です。
+Windows x64版のOBS Studio 33以降に対応しています。OBSの表示言語が日本語の場合、操作画面とヘルプを日本語で表示し、内蔵AIにも日本語で回答を依頼します。その他の言語では英語を使います。
 
 内蔵AIを使う場合のみ、ご自身のOpenAI APIキーと利用料金が必要です。同意後、依頼時に会話、スクリプト、プロジェクト内のテキスト・画像・動画の静止画、素材の情報、選択したOBSソースの情報をOpenAIに送ります。スクリプトの編集、再生、録画はオフラインで行えます。
+
+入力中の依頼文をプロジェクトごとに暗号化し、このPCのOBS設定フォルダーに保存します。再び開くと入力欄に戻ります。自動送信はありません。
 
 ![Broadcascriptで紹介動画を録画している様子](.soko-kun/image.gif)
 
@@ -87,7 +89,7 @@ Turn OBS Studio into a video creation tool. Script animations, scene changes, au
 
 [Watch the 30-second demo made with Broadcascript](https://youtu.be/sDZvakcQLuI) · [Download for Windows x64](https://github.com/AllegroMoltoV/broadcascript/releases/latest)
 
-Requires OBS Studio 33 or later. The dock is in Japanese.
+Requires OBS Studio 33 or later on Windows x64. The dock and [help](docs/help.en.md) use Japanese when OBS is set to Japanese and English otherwise. AI Chat requests replies in the same language as the dock.
 
 Optional AI chat sends your request, conversation, script, project text, images, video stills, file metadata and selected OBS item information to OpenAI after consent. It uses your own API key. OpenAI API charges apply. Editing, playback and recording work offline.
 
@@ -114,7 +116,7 @@ Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugi
 1. Create a project or open an existing folder containing main.js, images and audio.
 2. Select existing OBS items in the Assets tab or drop local files into its file list. Use PNG/JPEG images and WAV/MP3 audio. Project text and video stills are available as AI references.
 3. Edit main.js in the Script tab or your editor. The dock saves automatically and compares conflicting edits. For optional AI chat, configure a key in Settings. Press Ctrl+Enter to send. AI edits are saved automatically unless the script changed during the request. External Codex and Claude Code skills are included in new projects.
-4. Play the script, check the preview and recording tracks, then record. Use the question mark button for [offline help](docs/help.md).
+4. Play the script, check the preview and recording tracks, then record. Use the question mark button for [offline help](docs/help.en.md).
 
 ### Scripting
 
@@ -137,7 +139,9 @@ See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates
 
 Use a dedicated scene collection with Studio Mode off and other outputs stopped. Check recording tracks, microphone, desktop audio and monitoring before recording. OBS may capture other active sources. The dock uses the current canvas, transition and recording profile. It temporarily adds media and can change existing scene items, including shared text. Do not edit those items during playback. An interrupted process cannot guarantee restoration. Real-time recording can drop frames.
 
-The local API key is protected with Windows DPAPI. Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
+Windows DPAPI protects the API key and unsent drafts in the local OBS settings folder. Each project has its own draft. Reopening the project restores it without sending it.
+
+Project files include source names, IDs, transforms, relative media names and durations. External AI clients follow their own data settings and may transmit project content. Use trusted local media and review generated scripts. Scripts run in a QuickJS worker under a Windows AppContainer named Broadcascript.Script. No Node.js, network or filesystem APIs are provided to scripts. Source files and output share a 2 MiB message limit. The worker has a three-second timeout and a 64 MiB JavaScript heap. Media is decoded by the host. Long clips and large image sets can consume substantial memory during preparation.
 
 ## Build and license
 

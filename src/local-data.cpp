@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <QByteArray>
 #include <stdexcept>
+#include "language.hpp"
 namespace bc {
 QByteArray protectLocalData(QByteArray value, bool encrypt)
 {
@@ -11,7 +12,8 @@ QByteArray protectLocalData(QByteArray value, bool encrypt)
 					   &out)
 			: CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
 	if (!ok)
-		throw std::runtime_error("APIキーを処理できません。設定で再登録してください。");
+		throw std::runtime_error(loc("APIキーを処理できません。設定で再登録してください。",
+					     "Could not access the API key. Set it again in Settings."));
 	QByteArray result(reinterpret_cast<char *>(out.pbData), out.cbData);
 	SecureZeroMemory(out.pbData, out.cbData);
 	LocalFree(out.pbData);

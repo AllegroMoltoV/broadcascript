@@ -1,11 +1,14 @@
 #include <QtCore/QtCore>
 #include <stdexcept>
+#include "language.hpp"
 namespace bc {
 QByteArray requestAI(QByteArray key, const QByteArray &payload)
 {
 	if (key != "bc-test-only" || !payload.contains("captionStyle"))
 		throw std::runtime_error("Invalid test input");
 	auto body = QJsonDocument::fromJson(payload).object();
+	if (!body["instructions"].toString().contains(loc("Respond in Japanese.", "Respond in English.")))
+		throw std::runtime_error("Unexpected response language");
 	auto content = body["input"].toArray().first().toObject()["content"].toArray();
 	auto metadata = QJsonDocument::fromJson(content.first().toObject()["text"].toString().toUtf8()).object();
 	if (!metadata["width"].toInt() || !metadata["height"].toInt())
@@ -22,10 +25,10 @@ QByteArray requestAI(QByteArray key, const QByteArray &payload)
 	auto task = message.section("Request:\n", -1);
 	QThread::msleep(850);
 	QString script = "image(\"images/card.png\").show();wait(2);";
-	QString msg = "画像を2秒間表示します。";
+	QString msg = loc("画像を2秒間表示します。", "Show the image for two seconds.");
 	if (task == "question") {
 		script.clear();
-		msg = "開始時刻を教えてください。";
+		msg = loc("開始時刻を教えてください。", "What start time should I use?");
 	}
 	if (task == "empty") {
 		script.clear();

@@ -6,6 +6,7 @@
 #include "assistant.hpp"
 #include <windows.h>
 OBS_DECLARE_MODULE()
+using bc::loc;
 static void offlineAI(const QString &root)
 {
 	try {
@@ -51,7 +52,8 @@ static QString dismissError()
 {
 	for (auto widget : QApplication::topLevelWidgets()) {
 		auto box = qobject_cast<QMessageBox *>(widget);
-		if (box && box->isVisible() && box->windowTitle() != "録画完了" && box->windowTitle() != "録画を開始") {
+		if (box && box->isVisible() && box->windowTitle() != loc("録画完了", "Recording complete") &&
+		    box->windowTitle() != loc("録画を開始", "Start recording")) {
 			auto message = box->text() + box->informativeText() + box->detailedText();
 			box->close();
 			return message;
@@ -132,10 +134,12 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 			switch (phase) {
 			case 0:
 				pass = ok && animated && input->toPlainText() == "下書き" && stop->isEnabled() &&
-				       saved.endsWith("wait(2);") && transcript.contains("更新しました");
+				       saved.endsWith("wait(2);") &&
+				       transcript.contains(loc("更新しました", "Script updated"));
 				blog(LOG_INFO, "BC TEST input=%d animated=%d retained=%d playing=%d saved=%d notice=%d",
 				     ok, animated, input->toPlainText() == "下書き", stop->isEnabled(),
-				     saved.endsWith("wait(2);"), transcript.contains("更新しました"));
+				     saved.endsWith("wait(2);"),
+				     transcript.contains(loc("更新しました", "Script updated")));
 				stop->click();
 				chat->grab().save(root + "/chat.png");
 				input->setPlainText("edit");
@@ -143,7 +147,8 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				editor->appendPlainText("// manual");
 				break;
 			case 1:
-				pass = saved.endsWith("// manual") && transcript.contains("依頼後の編集");
+				pass = saved.endsWith("// manual") &&
+				       transcript.contains(loc("依頼後の編集", "Your edits after sending"));
 				input->setPlainText("edit");
 				send->click();
 				{
@@ -158,18 +163,18 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				send->click();
 				break;
 			case 3:
-				pass = transcript.contains("開始時刻") && saved == "// external";
+				pass = transcript.contains(loc("開始時刻", "start time")) && saved == "// external";
 				input->setPlainText("empty");
 				send->click();
 				break;
 			case 4:
-				pass = transcript.contains("回答が空");
+				pass = transcript.contains(loc("回答が空", "response was empty"));
 				input->setPlainText("fail");
 				send->click();
 				break;
 			case 5:
-				pass = transcript.contains("Mock failure") && transcript.count("更新しました") == 1 &&
-				       rec->isEnabled();
+				pass = transcript.contains("Mock failure") &&
+				       transcript.count(loc("更新しました", "Script updated")) == 1 && rec->isEnabled();
 				lock = CreateFileW(file.toStdWString().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
 						   OPEN_EXISTING, 0, nullptr);
 				pass = pass && lock != INVALID_HANDLE_VALUE;
@@ -180,12 +185,14 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				if (lock != INVALID_HANDLE_VALUE)
 					CloseHandle(lock);
 				pass = saved == "// external" && editor->toPlainText() == "// external" &&
-				       transcript.contains("保存できません") && transcript.count("更新しました") == 1;
+				       transcript.contains(loc("保存できません", "could not be saved")) &&
+				       transcript.count(loc("更新しました", "Script updated")) == 1;
 				input->setPlainText("edit");
 				send->click();
 				break;
 			case 7:
-				pass = saved.contains("captionStyle(") && transcript.count("更新しました") == 2 &&
+				pass = saved.contains("captionStyle(") &&
+				       transcript.count(loc("更新しました", "Script updated")) == 2 &&
 				       editor->toPlainText().toUtf8() == saved &&
 				       chat->horizontalScrollBar()->maximum() == 0;
 				{
@@ -211,7 +218,8 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				send->click();
 				break;
 			case 9:
-				pass = transcript.count("開始時刻") == 2 && input->toPlainText().isEmpty();
+				pass = transcript.count(loc("開始時刻", "start time")) == 2 &&
+				       input->toPlainText().isEmpty();
 				timer->stop();
 				blog(LOG_INFO, "BC TEST chat %s", ok && pass ? "PASS" : "FAIL");
 				if (ok && pass)
@@ -248,6 +256,14 @@ static void run(obs_frontend_event e, void *)
 	if (root.isEmpty() || !QFile::exists(QCoreApplication::applicationDirPath() + "/../../portable_mode.txt"))
 		return;
 	auto win = static_cast<QWidget *>(obs_frontend_get_main_window());
+	auto locale = QString::fromUtf8(obs_get_locale());
+	auto expected = qEnvironmentVariable("BROADCA_LANGUAGE");
+	if (!expected.isEmpty() && locale != expected) {
+		blog(LOG_ERROR, "BC TEST locale FAIL");
+		QTimer::singleShot(0, win, &QWidget::close);
+		return;
+	}
+	bc::japanese = locale.startsWith("ja", Qt::CaseInsensitive);
 	QTimer::singleShot(1800, win, [root, win] {
 		auto dock = win->findChild<QWidget *>("BroadcascriptEditor");
 		if (!dock) {
@@ -255,6 +271,11 @@ static void run(obs_frontend_event e, void *)
 			return;
 		}
 		auto test = qEnvironmentVariable("BROADCA_CASE");
+		if (dock->findChild<QTabWidget *>()->tabText(0) != loc("AIチャット", "AI Chat")) {
+			blog(LOG_ERROR, "BC TEST dock language FAIL");
+			win->close();
+			return;
+		}
 		auto text = dock->findChild<QPlainTextEdit *>("mainJS");
 		if (test.startsWith("recover")) {
 			auto dialog = dock->findChild<QDialog *>("conflict");
@@ -352,7 +373,7 @@ static void run(obs_frontend_event e, void *)
 				if (!d)
 					return;
 				for (auto b : d->findChildren<QPushButton *>())
-					if (b->text() == "AIへの送信内容について") {
+					if (b->text() == loc("AIへの送信内容について", "What is sent to OpenAI?")) {
 						QTimer::singleShot(0, d, [&] {
 							if (auto info = qobject_cast<QMessageBox *>(
 								    QApplication::activeModalWidget())) {
@@ -375,8 +396,9 @@ static void run(obs_frontend_event e, void *)
 			auto tip = rec->toolTip();
 			QHelpEvent hover(QEvent::ToolTip, QPoint(4, 4), rec->mapToGlobal(QPoint(4, 4)));
 			QApplication::sendEvent(rec, &hover);
-			bool ok = !rec->isEnabled() && tip.contains("URL") && tip.contains("ファイルに出力") &&
-				  QToolTip::text() == tip && dock->findChild<QPushButton *>("play")->isEnabled();
+			bool ok = !rec->isEnabled() && tip.contains("URL") &&
+				  tip.contains(loc("ファイルに出力", "Output to File")) && QToolTip::text() == tip &&
+				  dock->findChild<QPushButton *>("play")->isEnabled();
 			rec->click();
 			blog(LOG_INFO, "BC TEST url %s disabled=%d tooltip=%d", ok ? "PASS" : "FAIL", !rec->isEnabled(),
 			     QToolTip::text() == tip);
@@ -404,7 +426,8 @@ static void run(obs_frontend_event e, void *)
 				ok = false;
 			} catch (const std::exception &e) {
 				auto msg = QString::fromUtf8(e.what());
-				ok &= msg.contains("unused.md") && msg.contains("2 MiB") && msg.contains("未満");
+				ok &= msg.contains("unused.md") && msg.contains("2 MiB") &&
+				      msg.contains(loc("未満", "less than"));
 			}
 			blog(LOG_INFO, "BC TEST limits %s", ok ? "PASS" : "FAIL");
 			win->close();
@@ -420,7 +443,8 @@ static void run(obs_frontend_event e, void *)
 			auto dialog = dock->findChild<QDialog *>("helpDialog");
 			auto topics = dialog ? dialog->findChild<QListWidget *>("helpTopics") : nullptr;
 			auto body = dialog ? dialog->findChild<QTextBrowser *>("helpText") : nullptr;
-			bool ok = topics && body && dialog->isVisible() && topics->count() > 1;
+			bool ok = topics && body && dialog->isVisible() && topics->count() == 15 &&
+				  topics->item(0)->text() == loc("はじめに・基本操作", "Getting started");
 			QSet<QString> pages;
 			for (int i = 0; ok && i < topics->count(); ++i) {
 				topics->setCurrentRow(i);
@@ -478,7 +502,8 @@ static void run(obs_frontend_event e, void *)
 				if (test == "conflict-fail") {
 					bool warned = false;
 					for (auto label : dialog->findChildren<QLabel *>())
-						warned |= label->text().contains("退避できません");
+						warned |= label->text().contains(
+							loc("退避できません", "Could not back up"));
 					kept &= QDir().rmdir(blockedPath) && warned;
 				}
 				bool resolve = test == "conflict" || test == "conflict-fail";
@@ -540,7 +565,8 @@ static void run(obs_frontend_event e, void *)
 						auto msg = dismissError();
 						bool reject = read && !code.contains(".hide");
 						ok &= stop->isEnabled() != reject &&
-						      (reject ? msg.contains("ファイルからの読み取り") &&
+						      (reject ? msg.contains(loc("ファイルからの読み取り",
+										 "Read from file")) &&
 									msg.contains(code.startsWith("captions")
 											     ? "captions"
 											     : "set")
@@ -598,8 +624,10 @@ static void run(obs_frontend_event e, void *)
 					selectSources(dock, Qt::Unchecked);
 					QTimer::singleShot(1500, win, [=] {
 						auto chat = dock->findChild<QTextBrowser *>("conversation");
-						bool kept = readBytes(root + "/main.js").endsWith("// before") &&
-							    chat->toPlainText().contains("ソースの選択が変わった");
+						bool kept =
+							readBytes(root + "/main.js").endsWith("// before") &&
+							chat->toPlainText().contains(loc("ソースの選択が変わった",
+											 "source selection changed"));
 						blog(LOG_INFO, "BC TEST selection %s same=%d kept=%d",
 						     same && kept ? "PASS" : "FAIL", same, kept);
 						obs_sceneitem_remove(ref);
@@ -637,7 +665,7 @@ static void run(obs_frontend_event e, void *)
 					obs_sceneitem_remove(ref);
 					QTimer::singleShot(300, win, [=] {
 						blog(LOG_INFO, "BC TEST restore %s deletion %s", ok ? "PASS" : "FAIL",
-						     dismissError().contains("削除") ? "PASS" : "FAIL");
+						     dismissError().contains(loc("削除", "removed")) ? "PASS" : "FAIL");
 						win->close();
 					});
 				});
@@ -662,13 +690,13 @@ static void run(obs_frontend_event e, void *)
 					if (!box->isVisible())
 						continue;
 					for (auto button : box->buttons())
-						if (button->text() == "AIに修正を依頼") {
+						if (button->text() == loc("AIに修正を依頼", "Ask AI to fix")) {
 							button->click();
 							return offer &&
 							       input->toPlainText().startsWith(
 								       (before.isEmpty() ? QString()
 											 : before + "\n\n") +
-								       "このエラー") &&
+								       loc("このエラー", "Please fix this error")) &&
 							       dock->findChild<QLabel *>("waiting")->isHidden();
 						}
 					box->close();
@@ -704,17 +732,18 @@ static void run(obs_frontend_event e, void *)
 				return dismissError().contains(match) && verify->isEnabled();
 			};
 			bool ok =
-				reject("captionStyle({size:-1});say('audio/a.wav','test')", "字幕") &&
-				reject("captions('x');captionStyle({});say('audio/a.wav','test')", "標準字幕") &&
-				reject("image('../secret.png').show();wait(1)", "素材") &&
+				reject("captionStyle({size:-1});say('audio/a.wav','test')", loc("字幕", "Caption")) &&
+				reject("captions('x');captionStyle({});say('audio/a.wav','test')",
+				       loc("標準字幕", "built-in captions")) &&
+				reject("image('../secret.png').show();wait(1)", loc("素材", "Asset")) &&
 				reject("image('images/card.png').moveTo(1,2,3);image('images/card.png').position(1,2)",
-				       "重複") &&
+				       loc("重複", "overlap")) &&
 				reject("say('audio/not-found.wav','test')", "not-found.wav");
 			text->setPlainText("image('images/card.png').show();wait(3)");
 			dock->findChild<QPushButton *>("play")->click();
 			QTimer::singleShot(400, win, [win, dock, label, ok] {
 				dock->findChild<QPushButton *>("stop")->click();
-				bool passed = ok && label->text().contains("停止");
+				bool passed = ok && label->text().contains(loc("停止", "Stopped"));
 				blog(LOG_INFO, "BC TEST validation and stop %s", passed ? "PASS" : "FAIL");
 				QTimer::singleShot(500, win, &QWidget::close);
 			});
@@ -724,7 +753,7 @@ static void run(obs_frontend_event e, void *)
 			auto elapsed = new QTimer(win);
 			auto status = dock->findChild<QLabel *>("status");
 			QObject::connect(elapsed, &QTimer::timeout, win, [elapsed, status] {
-				if (status->text().startsWith("録画中")) {
+				if (status->text().startsWith(loc("録画中", "Recording"))) {
 					blog(LOG_INFO, "BC TEST first playback tick observed");
 					elapsed->stop();
 				}
@@ -737,22 +766,23 @@ static void run(obs_frontend_event e, void *)
 				auto box = qobject_cast<QMessageBox *>(widget);
 				if (!box || !box->isVisible())
 					continue;
-				if (box->windowTitle() == "録画を開始") {
+				if (box->windowTitle() == loc("録画を開始", "Start recording")) {
 					blog(LOG_INFO, "BC TEST confirmation %s", box->text().toUtf8().constData());
 					box->button(QMessageBox::Yes)->click();
 					return;
 				}
 				if (test == "early") {
-					bool ok = box->windowTitle() != "録画完了" &&
-						  box->text().contains("再生前に録画を停止") &&
-						  box->text().contains("もう一度「録画」");
+					bool ok = box->windowTitle() != loc("録画完了", "Recording complete") &&
+						  box->text().contains(loc("再生前に録画を停止",
+									   "Recording stopped before playback")) &&
+						  box->text().contains(loc("もう一度「録画」", "Click Record again"));
 					blog(LOG_INFO, "BC TEST early %s", ok ? "PASS" : "FAIL");
 					messages->stop();
 					box->close();
 					QTimer::singleShot(500, win, &QWidget::close);
 					return;
 				}
-				if (box->windowTitle() != "録画完了") {
+				if (box->windowTitle() != loc("録画完了", "Recording complete")) {
 					blog(LOG_ERROR, "BC TEST recording FAIL %s", box->text().toUtf8().constData());
 					messages->stop();
 					box->close();
@@ -766,7 +796,8 @@ static void run(obs_frontend_event e, void *)
 				blog(LOG_INFO, "BC TEST completion %s", shown.toUtf8().constData());
 				bool ok = file.isFile() && file.size() > 0 && shown.contains(file.fileName()) &&
 					  shown.contains(file.absolutePath()) &&
-					  shown.contains("再生開始から録画停止の通知まで");
+					  shown.contains(loc("再生開始から録画停止の通知まで",
+							     "Playback start to OBS stop notification"));
 				box->close();
 				if (test != "external") {
 					messages->stop();
@@ -788,51 +819,51 @@ static void run(obs_frontend_event e, void *)
 		if (test == "external") {
 			auto phase = new QTimer(win);
 			auto rec = dock->findChild<QPushButton *>("record");
-			QObject::connect(phase, &QTimer::timeout, win,
-					 [win, rec, phase, state = 0, ticks = 0, ok = true]() mutable {
-						 if (++ticks > 200) {
-							 phase->stop();
-							 blog(LOG_ERROR, "BC TEST timeout");
-							 return;
-						 }
-						 switch (state) {
-						 case 0:
-							 if (obs_frontend_recording_active() && ticks > 12) {
-								 obs_frontend_recording_stop();
-								 state++;
-							 }
-							 break;
-						 case 1:
-							 if (!obs_frontend_recording_active() && rec->isEnabled()) {
-								 obs_frontend_recording_start();
-								 state++;
-							 }
-							 break;
-						 case 2:
-							 if (obs_frontend_recording_active()) {
-								 rec->click();
-								 ok = dismissError().contains("他の出力");
-								 state++;
-								 ticks = 0;
-							 }
-							 break;
-						 case 3:
-							 if (ticks > 80) {
-								 ok = ok && obs_frontend_recording_active();
-								 obs_frontend_recording_stop();
-								 state++;
-							 }
-							 break;
-						 case 4:
-							 if (!obs_frontend_recording_active()) {
-								 phase->stop();
-								 blog(LOG_INFO, "BC TEST external %s",
-								      ok ? "PASS" : "FAIL");
-								 QTimer::singleShot(1500, win, &QWidget::close);
-							 }
-							 break;
-						 }
-					 });
+			QObject::connect(
+				phase, &QTimer::timeout, win,
+				[win, rec, phase, state = 0, ticks = 0, ok = true]() mutable {
+					if (++ticks > 200) {
+						phase->stop();
+						blog(LOG_ERROR, "BC TEST timeout");
+						return;
+					}
+					switch (state) {
+					case 0:
+						if (obs_frontend_recording_active() && ticks > 12) {
+							obs_frontend_recording_stop();
+							state++;
+						}
+						break;
+					case 1:
+						if (!obs_frontend_recording_active() && rec->isEnabled()) {
+							obs_frontend_recording_start();
+							state++;
+						}
+						break;
+					case 2:
+						if (obs_frontend_recording_active()) {
+							rec->click();
+							ok = dismissError().contains(loc("他の出力", "Another output"));
+							state++;
+							ticks = 0;
+						}
+						break;
+					case 3:
+						if (ticks > 80) {
+							ok = ok && obs_frontend_recording_active();
+							obs_frontend_recording_stop();
+							state++;
+						}
+						break;
+					case 4:
+						if (!obs_frontend_recording_active()) {
+							phase->stop();
+							blog(LOG_INFO, "BC TEST external %s", ok ? "PASS" : "FAIL");
+							QTimer::singleShot(1500, win, &QWidget::close);
+						}
+						break;
+					}
+				});
 			phase->start(100);
 			rec->click();
 			return;

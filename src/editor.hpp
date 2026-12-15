@@ -2,6 +2,7 @@
 #include <QtWidgets/QtWidgets>
 #include <future>
 #include "sandbox.h"
+#include "language.hpp"
 namespace bc {
 class Highlight : public QSyntaxHighlighter {
 public:
@@ -106,7 +107,7 @@ public:
 				mark.format.setProperty(QTextFormat::FullWidthSelection, true);
 				mark.format.setBackground(QColor(214, 55, 65, 80));
 				setExtraSelections({mark});
-				msg = QString("%1行目　").arg(n) + msg;
+				msg = QString(loc("%1行目　", "Line %1  ")).arg(n) + msg;
 			}
 			diagnostic->setText(msg);
 			diagnostic->show();

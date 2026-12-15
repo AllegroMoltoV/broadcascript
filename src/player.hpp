@@ -153,9 +153,10 @@ struct Layer {
 	{
 		OBSDataAutoRelease d = obs_source_get_settings(source);
 		require(!obs_data_get_bool(d, "read_from_file"),
-			QString("「%1」はファイルから本文を読み込んでいるため、%2で文字を変更できません。"
-				"OBSでこのソースのプロパティを開き、「ファイルからの読み取り」をオフにしてください。または、"
-				"別のGDI+テキストを指定してください。")
+			QString(loc("「%1」はファイルから本文を読み込んでいるため、%2で文字を変更できません。"
+				    "OBSでこのソースのプロパティを開き、「ファイルからの読み取り」をオフにしてください。または、"
+				    "別のGDI+テキストを指定してください。",
+				    "%1 reads its text from a file, so %2 cannot change it. Open the source properties in OBS and turn off Read from file, or choose another text source."))
 				.arg(nameOf(source), operation));
 		text = QString::fromUtf8(obs_data_get_string(d, "text"));
 	}
@@ -177,15 +178,18 @@ struct Player {
 	Layer &attach(QString key, obs_source_t *s, bool audio)
 	{
 		require(s,
-			"OBSでソースを作成できません。必要なソースがOBSで利用できることを確認し、再度お試しください。対象　" +
+			loc("OBSでソースを作成できません。必要なソースがOBSで利用できることを確認し、再度お試しください。対象　",
+			    "Could not create the source. Check that it is available in OBS and try again.\n") +
 				key);
 		auto &l = layers[key];
 		l.source = s;
 		l.owned = true;
 		for (auto &name : scenes) {
 			auto it = obs_scene_add(obs_scene_from_source(inv.scenes[name]), s);
-			require(it, "素材を配置できません。OBSで対象のシーンを開き直してから再生してください。対象　" +
-					    key);
+			require(it,
+				loc("素材を配置できません。OBSで対象のシーンを開き直してから再生してください。対象　",
+				    "Could not add this asset. Reopen the scene in OBS and click Play.\n") +
+					key);
 			l.items.emplace_back(it, true);
 			obs_sceneitem_set_visible(it, audio);
 		}
@@ -194,7 +198,8 @@ struct Player {
 	void compile(const QString &dir, const QString &data, const QByteArray &js)
 	{
 		require(original.Get() != nullptr,
-			"再生するシーンがありません。OBSでシーンを作成して選択してください。");
+			loc("再生するシーンがありません。OBSでシーンを作成して選択してください。",
+			    "Create and select a scene in OBS before playing the script."));
 		media.scan(dir, true);
 		track.prepare(media);
 		timeline.compile(data + "/../broadcascript-js.exe", readFile(data + "/timeline.js"), js, media);
@@ -218,7 +223,8 @@ struct Player {
 		for (auto &e : timeline.events) {
 			if (e.op == "scene") {
 				require(inv.scenes.contains(e.key),
-					"指定したシーンがありません。OBSのシーン名とsceneの引数を合わせてください。\n対象　" +
+					loc("指定したシーンがありません。OBSのシーン名とsceneの引数を合わせてください。\n対象　",
+					    "Scene not found. Use the exact OBS scene name in scene().\n") +
 						e.key);
 				if (!scenes.contains(e.key))
 					scenes << e.key;
@@ -231,7 +237,8 @@ struct Player {
 			if (track.voices.contains(e.key)) {
 				requireScript(
 					QStringList{"play", "stop", "volume", "say"}.contains(e.op),
-					"音声ファイルに使えない操作です。audioにはplay、stop、volumeを指定してください。");
+					loc("音声ファイルに使えない操作です。audioにはplay、stop、volumeを指定してください。",
+					    "Audio files support only play, stop and volume."));
 				continue;
 			}
 			if (!layers.contains(e.key)) {
@@ -245,7 +252,8 @@ struct Player {
 					images << e.key;
 				} else {
 					require(inv.items.contains(e.key),
-						"指定した素材が見つかりません。「素材」でファイル名とOBSソースの選択を確認してください。\n対象　" +
+						loc("指定した素材が見つかりません。「素材」でファイル名とOBSソースの選択を確認してください。\n対象　",
+						    "Asset not found. Check file names and OBS source selection in Assets.\n") +
 							e.key);
 					auto &l = layers[e.key];
 					auto item = inv.items[e.key];
@@ -258,17 +266,20 @@ struct Player {
 			if (e.op == "text") {
 				requireScript(
 					kind(l.source) == "text_gdiplus",
-					"setで本文を変更できるのはGDI+テキストだけです。「素材」で対象の識別キーを確認してください。");
+					loc("setで本文を変更できるのはGDI+テキストだけです。「素材」で対象の識別キーを確認してください。",
+					    "Only Text (GDI+) supports set. Check the scene item key in Assets."));
 				l.rememberText("set");
 			}
 			if (e.op == "play" || e.op == "say" || e.op == "stop" || e.op == "volume") {
 				requireScript(
 					kind(l.source) == "ffmpeg_source",
-					"このソースでは音声を操作できません。ローカルファイルを使うメディアソースを指定してください。対象　" +
+					loc("このソースでは音声を操作できません。ローカルファイルを使うメディアソースを指定してください。対象　",
+					    "Audio controls require a Media Source with a local file.\n") +
 						e.key);
 				OBSDataAutoRelease d = obs_source_get_settings(l.source);
 				require(obs_data_get_bool(d, "is_local_file"),
-					"ネットワーク上の素材を再生できません。OBSのメディアソースで「ローカルファイル」を選択してください。");
+					loc("ネットワーク上の素材を再生できません。OBSのメディアソースで「ローカルファイル」を選択してください。",
+					    "Network media is not supported. Select Local File in the OBS Media Source properties."));
 			}
 		}
 		if (track.src.Get())
@@ -277,15 +288,18 @@ struct Player {
 			captionKey.clear();
 		if (captions && !captionKey.isEmpty()) {
 			require(inv.items.contains(captionKey),
-				"字幕ソースが見つかりません。「素材」でGDI+テキストを選び、captionsの識別キーを確認してください。");
+				loc("字幕ソースが見つかりません。「素材」でGDI+テキストを選び、captionsの識別キーを確認してください。",
+				    "Caption source not found. Select Text (GDI+) in Assets and check the key in captions."));
 			requireScript(
 				!layers.contains(captionKey),
-				"字幕専用のソースに別の操作が指定されています。captionsで使うソースへの操作を取り除いてください。");
+				loc("字幕専用のソースに別の操作が指定されています。captionsで使うソースへの操作を取り除いてください。",
+				    "The caption source also has other commands. Remove those commands from the source used by captions."));
 			auto &cap = layers[captionKey];
 			cap.source = obs_sceneitem_get_source(inv.items[captionKey]);
 			requireScript(
 				kind(cap.source) == "text_gdiplus",
-				"このソースに字幕を表示できません。captionsにGDI+テキストの識別キーを指定してください。");
+				loc("このソースに字幕を表示できません。captionsにGDI+テキストの識別キーを指定してください。",
+				    "Use the scene item key for a Text (GDI+) source in captions."));
 			cap.rememberText("captions");
 			for (qsizetype i = 0; i < scenes.size(); ++i) {
 				auto sc = obs_scene_from_source(inv.scenes[scenes[i]]);
@@ -302,8 +316,11 @@ struct Player {
 					},
 					&cap);
 				require(cap.items.size() == size_t(i + 1),
-					"字幕を表示できません。シーン「" + scenes[i] +
-						"」に同じ字幕ソースを追加し、表示をオンにしてください。");
+					loc("字幕を表示できません。シーン「",
+					    "Cannot display captions. Open the scene “") +
+						scenes[i] +
+						loc("」に同じ字幕ソースを追加し、表示をオンにしてください。",
+						    "” and add the same caption source with visibility on."));
 				// Only move temporary images. Keep the user's sources in their original order.
 				auto position = obs_sceneitem_get_order_position(cap.items.back().ref);
 				for (const auto &key : images)
@@ -314,7 +331,8 @@ struct Player {
 				obs_source_create_private("broadcascript_captions", "Broadcascript Captions", nullptr);
 			auto &layer = attach("", src, false);
 			canvas = static_cast<CaptionCanvas *>(obs_obj_get_data(src));
-			require(canvas, "字幕の描画を準備できません。OBSを再起動してから再生してください。");
+			require(canvas, loc("字幕の描画を準備できません。OBSを再起動してから再生してください。",
+					    "Cannot prepare captions. Restart OBS and try again."));
 			for (auto &it : layer.items)
 				obs_sceneitem_set_visible(it.ref, true);
 		} else if (captions) {
@@ -358,7 +376,8 @@ struct Player {
 		for (auto &l : layers)
 			for (auto &it : l.items)
 				require(obs_sceneitem_get_scene(it.ref) && !obs_source_removed(l.source),
-					"再生対象が削除されました。「素材」でソースを選び直し、スクリプトの識別キーを更新してください。");
+					loc("再生対象が削除されました。「素材」でソースを選び直し、スクリプトの識別キーを更新してください。",
+					    "The source was removed. Select it again in Assets and update its key in the script."));
 		for (auto &e : timeline.events) {
 			if (e.done)
 				continue;
@@ -377,7 +396,8 @@ struct Player {
 			if (e.op == "scene") {
 				auto &s = inv.scenes[e.key];
 				require(!obs_source_removed(s),
-					"切り替え先のシーンが削除されました。sceneに現在のシーン名を指定してください。");
+					loc("切り替え先のシーンが削除されました。sceneに現在のシーン名を指定してください。",
+					    "The destination scene was removed. Update scene() with an existing OBS scene name."));
 				switched = true;
 				obs_frontend_set_transition_duration(e.dt ? int(e.dt * 1000) : duration);
 				obs_frontend_set_current_scene(s);
@@ -395,7 +415,8 @@ struct Player {
 			auto &l = layers[e.key];
 			auto src = l.source.Get();
 			require(!obs_source_removed(src),
-				"素材が削除されました。「素材」で対象を追加し直し、スクリプトの指定を確認してください。対象　" +
+				loc("素材が削除されました。「素材」で対象を追加し直し、スクリプトの指定を確認してください。対象　",
+				    "Asset removed. Add it again in Assets and check the script.\n") +
 					e.key);
 			if (e.op == "play") {
 				l.played = true;
@@ -420,7 +441,8 @@ struct Player {
 			for (auto &it : l.items) {
 				auto item = it.ref.Get();
 				require(obs_sceneitem_get_scene(item),
-					"シーン項目が削除されました。「OBSから選択」で選び直し、スクリプトの識別キーを更新してください。");
+					loc("シーン項目が削除されました。「OBSから選択」で選び直し、スクリプトの識別キーを更新してください。",
+					    "The scene item was removed. Use Choose from OBS and update the key in the script."));
 				if (e.op == "show" || e.op == "hide") {
 					bool show = e.op == "show";
 					OBSSourceAutoRelease fade =

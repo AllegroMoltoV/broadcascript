@@ -5,6 +5,7 @@
 #include <vector>
 #include <stdexcept>
 #include "sandbox.h"
+#include "language.hpp"
 namespace bc {
 namespace {
 struct Handle {
@@ -27,7 +28,8 @@ std::string evaluate(const std::wstring &exe, const std::string &source)
 {
 	if (source.size() >= capacity)
 		throw ScriptError(
-			"スクリプトが実行時の容量上限を超えました。長い文字列や繰り返し処理を短くしてください。");
+			loc("スクリプトが実行時の容量上限を超えました。長い文字列や繰り返し処理を短くしてください。",
+			    "The script exceeded the runtime size limit. Shorten long strings or loops."));
 	SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
 	Handle mapping{CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(Packet), nullptr)};
 	check(mapping.value != nullptr, "Shared memory");
