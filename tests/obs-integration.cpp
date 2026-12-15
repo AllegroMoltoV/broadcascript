@@ -10,11 +10,11 @@ static void offlineAI(const QString &root)
 {
 	try {
 		auto key = QUuid::createUuid().toByteArray();
-		auto encrypted = bc::protectKey(key, true);
-		bool ok = key != encrypted && bc::protectKey(encrypted, false) == key;
+		auto encrypted = bc::protectLocalData(key, true);
+		bool ok = key != encrypted && bc::protectLocalData(encrypted, false) == key;
 		encrypted[0] ^= 1;
 		try {
-			bc::protectKey(encrypted, false);
+			bc::protectLocalData(encrypted, false);
 			ok = false;
 		} catch (const std::exception &) {
 		}
@@ -188,6 +188,30 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				pass = saved.contains("captionStyle(") && transcript.count("更新しました") == 2 &&
 				       editor->toPlainText().toUtf8() == saved &&
 				       chat->horizontalScrollBar()->maximum() == 0;
+				{
+					QDir().mkpath(root + "/texts");
+					QFile oversized(root + "/texts/blocked.txt");
+					pass &= oversized.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+						oversized.resize(bc::capacity);
+					oversized.close();
+					if (!pass) {
+						timer->stop();
+						blog(LOG_ERROR, "BC TEST chat fixture FAIL");
+						win->close();
+						return;
+					}
+					input->setPlainText("blocked-request");
+					send->click();
+				}
+				break;
+			case 8:
+				pass = input->toPlainText() == "blocked-request" && transcript.contains("2 MiB");
+				pass &= QFile::remove(root + "/texts/blocked.txt");
+				input->setPlainText("question");
+				send->click();
+				break;
+			case 9:
+				pass = transcript.count("開始時刻") == 2 && input->toPlainText().isEmpty();
 				timer->stop();
 				blog(LOG_INFO, "BC TEST chat %s", ok && pass ? "PASS" : "FAIL");
 				if (ok && pass)
@@ -656,6 +680,13 @@ static void run(obs_frontend_event e, void *)
 			ok &= attempt("say('audio/absent.wav','error')", false);
 			ok &= attempt("audio('audio/a.wav').volume(2);wait(1)", true);
 			input->setPlainText("編集中");
+			auto examples = dock->findChild<QComboBox *>();
+			input->selectAll();
+			examples->setCurrentIndex(1);
+			examples->textActivated(examples->currentText());
+			ok &= input->toPlainText() == "編集中\n\n" + examples->currentText();
+			input->undo();
+			ok &= input->toPlainText() == "編集中";
 			input->selectAll();
 			ok &= attempt("captionStyle({size:-1});say('audio/a.wav','a')", true);
 			input->undo();

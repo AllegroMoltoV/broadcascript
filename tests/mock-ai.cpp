@@ -1,10 +1,6 @@
 #include <QtCore/QtCore>
 #include <stdexcept>
 namespace bc {
-QByteArray protectKey(QByteArray, bool)
-{
-	throw std::runtime_error("Mock only");
-}
 QByteArray requestAI(QByteArray key, const QByteArray &payload)
 {
 	if (key != "bc-test-only" || !payload.contains("captionStyle"))
@@ -20,7 +16,10 @@ QByteArray requestAI(QByteArray key, const QByteArray &payload)
 		    QStringList{"height", "key", "name", "scene", "sx", "sy", "type", "visible", "width", "x", "y"})
 			throw std::runtime_error("Unexpected source metadata");
 	}
-	auto task = content.last().toObject()["text"].toString().section("Request:\n", -1);
+	auto message = content.last().toObject()["text"].toString();
+	if (message.contains("blocked-request"))
+		throw std::runtime_error("Unexpected blocked request");
+	auto task = message.section("Request:\n", -1);
 	QThread::msleep(850);
 	QString script = "image(\"images/card.png\").show();wait(2);";
 	QString msg = "画像を2秒間表示します。";

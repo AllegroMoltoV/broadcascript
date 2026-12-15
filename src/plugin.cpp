@@ -96,7 +96,7 @@ class Dock : public QWidget {
 	std::unique_ptr<Player> player;
 	QElapsedTimer clock;
 	bool firstFrame = false;
-	QTimer tick, poll, autosave, scanLater, answer;
+	QTimer tick, poll, autosave, scanLater, answer, draftSave;
 	QFileSystemWatcher watcher;
 	QLabel *status = new QLabel("待機中"), *fileState = new QLabel, *selectionHint = new QLabel;
 	QLineEdit *folder = new QLineEdit;
@@ -116,10 +116,10 @@ class Dock : public QWidget {
 	QLabel *waiting = new QLabel;
 	QPushButton *recordButton = nullptr;
 	int dots = 0;
-	QString history, base, requestRoot;
+	QString history, base, requestRoot, pendingRequest;
 	std::future<QJsonObject> result;
 	quint64 version = 0, requestVersion = 0;
-	bool sending = false, blocked = false, dirty = false;
+	bool sending = false, blocked = false, dirty = false, promptDirty = false;
 
 	QJsonObject inventory;
 	QString file() const { return root + "/main.js"; }
@@ -150,6 +150,50 @@ class Dock : public QWidget {
 		return "sources/" +
 		       QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
 	}
+	QString promptFile(const QString &path) const
+	{
+		return config + "/prompt-" +
+		       QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex() + ".dpapi";
+	}
+	QString readPrompt(const QString &path) const
+	{
+		QFile f(promptFile(path));
+		if (!f.exists())
+			return {};
+		try {
+			if (f.open(QIODevice::ReadOnly)) {
+				auto bytes = f.readAll();
+				if (f.error() == QFileDevice::NoError)
+					return QString::fromUtf8(protectLocalData(bytes, false));
+			}
+		} catch (const std::exception &) {
+		}
+		throw std::runtime_error("AIチャットの下書きを復元できません。保存時と同じWindowsアカウントで開き、読み取り権限を確認してください。");
+	}
+	void savePrompt()
+	{
+		if (root.isEmpty() || !promptDirty)
+			return;
+		draftSave.stop();
+		auto path = promptFile(root);
+		try {
+			if (prompt->document()->isEmpty())
+				require(!QFile::exists(path) || QFile::remove(path), "下書きを削除できません。");
+			else
+				saveFile(path, protectLocalData(prompt->toPlainText().toUtf8(), true));
+		} catch (const std::exception &) {
+			throw std::runtime_error("AIチャットの下書きを保存できません。入力内容を別の場所にコピーし、OBSの設定フォルダーの書き込み権限と空き容量を確認してください。");
+		}
+		promptDirty = false;
+	}
+	void appendPrompt(const QString &text)
+	{
+		auto cursor = prompt->textCursor();
+		cursor.movePosition(QTextCursor::End);
+		cursor.insertText((cursor.position() ? QStringLiteral("\n\n") : QString()) + text);
+		prompt->setTextCursor(cursor);
+		prompt->setFocus();
+	}
 	void message(QString s) { status->setText(s); }
 	void error(QString msg, bool script = false)
 	{
@@ -163,12 +207,7 @@ class Dock : public QWidget {
 			auto ask = box->addButton("AIに修正を依頼", QMessageBox::ActionRole);
 			connect(ask, &QPushButton::clicked, this, [=] {
 				tabs->setCurrentIndex(0);
-				auto cursor = prompt->textCursor();
-				cursor.movePosition(QTextCursor::End);
-				cursor.insertText((cursor.position() ? QStringLiteral("\n\n") : QString()) +
-						  "このエラーを修正してください。\n" + msg);
-				prompt->setTextCursor(cursor);
-				prompt->setFocus();
+				appendPrompt("このエラーを修正してください。\n" + msg);
 			});
 			auto match = QRegularExpression("(?:<anonymous>|anonymous|main\\.js):(\\d+)").match(msg);
 			int n = match.hasMatch() ? match.captured(1).toInt() : 0;
@@ -442,7 +481,6 @@ class Dock : public QWidget {
 	{
 		history.clear();
 		chat->clear();
-		prompt->clear();
 		intro->show();
 		++version;
 	}
@@ -472,10 +510,14 @@ class Dock : public QWidget {
 					draft.fileName());
 			draft.close();
 		}
+		savePrompt();
+		auto draftText = readPrompt(path);
 		root = path;
 		auto keys = settings->value(selectionKey()).toStringList();
 		selected = QSet<QString>(keys.begin(), keys.end());
 		resetChat();
+		prompt->setPlainText(draftText);
+		promptDirty = false;
 		loadText(bytes);
 		folder->setText(root);
 		projects->setText(QFileInfo(root).fileName());
@@ -637,7 +679,7 @@ class Dock : public QWidget {
 			auto payload = compose(dir, snapshot, script, task, previous, commands);
 			return responseDraft(requestAI(encrypted, payload));
 		});
-		history += "\nUser: " + task;
+		pendingRequest = prompt->toPlainText();
 		post(task, true);
 		intro->hide();
 		sending = true;
@@ -666,9 +708,11 @@ class Dock : public QWidget {
 			auto reply = result.get();
 			auto msg = reply["message"].toString().trimmed();
 			auto script = reply["script"].toString();
-			history += "\nAssistant: " + msg;
+			require(!msg.isEmpty() || (!script.trimmed().isEmpty() && script != base),
+				"回答が空でした。もう一度依頼してください。");
+			history += "\nUser: " + pendingRequest.trimmed() + "\nAssistant: " + msg;
+			pendingRequest.clear();
 			if (script.trimmed().isEmpty() || script == base) {
-				require(!msg.isEmpty(), "回答が空でした。もう一度依頼してください。");
 				post(msg);
 				return;
 			}
@@ -685,8 +729,18 @@ class Dock : public QWidget {
 			history += "\nEditor: Saved.";
 			post((msg.isEmpty() ? QString() : msg + "\n\n") + "✓ スクリプトを更新しました");
 		} catch (const std::exception &e) {
-			history += "\nEditor: No update was saved.";
-			post("スクリプトは更新されていません。\n" + QString::fromUtf8(e.what()));
+			QString info = "スクリプトは更新されていません。\n" + QString::fromUtf8(e.what());
+			if (pendingRequest.isEmpty()) {
+				history += "\nEditor: No update was saved.";
+			} else {
+				info += "\n今回の依頼を次の会話には含めません。";
+				if (prompt->document()->isEmpty())
+					prompt->setPlainText(pendingRequest);
+				else
+					info += "再送する場合は上の依頼文をコピーしてください。";
+				pendingRequest.clear();
+			}
+			post(info);
 		}
 	}
 	void completion(QString path, double seconds)
@@ -905,6 +959,7 @@ class Dock : public QWidget {
 		}
 		if (e == OBS_FRONTEND_EVENT_EXIT || e == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN ||
 		    e == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING) {
+			self->ui([self] { self->savePrompt(); });
 			if (self->dirty && !self->syncing) {
 				try {
 					self->sync(true, true);
@@ -1013,10 +1068,12 @@ class Dock : public QWidget {
 		menu->addAction("プロジェクトを閉じる", this, [this] {
 			ui([this] {
 				save();
+				savePrompt();
 				settings->remove("last");
 				root.clear();
 				loadText({});
 				resetChat();
+				prompt->clear();
 				folder->clear();
 				pages->setCurrentIndex(0);
 				projects->hide();
@@ -1054,7 +1111,7 @@ class Dock : public QWidget {
 		initial->addWidget(examples);
 		connect(examples, &QComboBox::textActivated, this, [this, examples](QString s) {
 			if (examples->currentIndex() > 0)
-				prompt->setPlainText(s);
+				appendPrompt(s);
 		});
 		ai->addWidget(chat, 1);
 		chat->setOpenLinks(false);
@@ -1074,7 +1131,13 @@ class Dock : public QWidget {
 		prompt->submit = [this] {
 			send->click();
 		};
-		connect(prompt, &QPlainTextEdit::textChanged, this, [this] { updateKey(); });
+		draftSave.setSingleShot(true);
+		connect(&draftSave, &QTimer::timeout, this, [this] { ui([this] { savePrompt(); }); });
+		connect(prompt, &QPlainTextEdit::textChanged, this, [this] {
+			updateKey();
+			promptDirty = true;
+			draftSave.start(350);
+		});
 		connect(send, &QPushButton::clicked, this, [this] {
 			try {
 				startRequest();

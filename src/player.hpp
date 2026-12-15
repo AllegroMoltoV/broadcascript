@@ -353,12 +353,7 @@ struct Player {
 	}
 	void step(double now)
 	{
-		if (displayed.isNull() && !captionKey.isEmpty() && layers.contains(captionKey)) {
-			auto &cap = layers[captionKey];
-			cap.changedText = true;
-			setText(cap.source, "");
-			displayed = QStringLiteral("");
-		}
+		QString caption;
 		track.send(now, timeline);
 		for (auto &l : layers)
 			for (auto &it : l.items)
@@ -391,16 +386,9 @@ struct Player {
 			}
 			if (track.voices.contains(e.key)) {
 				if (e.op == "say") {
-					auto &cap = layers[captionKey];
 					auto t = now - e.t;
-					auto text = t >= e.x && t < e.dt - e.y ? e.text : QString();
-					if (displayed != text) {
-						if (style)
-							style->draw(text, canvas);
-						else
-							setText(cap.source, text);
-						displayed = text.isEmpty() ? QStringLiteral("") : text;
-					}
+					if (t >= e.x && t < e.dt - e.y)
+						caption = e.text;
 				}
 				continue;
 			}
@@ -465,6 +453,18 @@ struct Player {
 						obs_sceneitem_set_scale(item, &xy);
 				}
 			}
+		}
+		// OBS can render between two events at the same time. Publish only the final caption.
+		bool existing = !captionKey.isEmpty() && layers.contains(captionKey);
+		if (caption != displayed || (existing && displayed.isNull())) {
+			if (style) {
+				style->draw(caption, canvas);
+			} else {
+				auto &cap = layers[captionKey];
+				cap.changedText = existing;
+				setText(cap.source, caption);
+			}
+			displayed = caption.isEmpty() ? QStringLiteral("") : caption;
 		}
 	}
 };

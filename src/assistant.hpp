@@ -2,7 +2,7 @@
 #include "assets.hpp"
 #include <future>
 namespace bc {
-QByteArray protectKey(QByteArray bytes, bool encrypt);
+QByteArray protectLocalData(QByteArray bytes, bool encrypt);
 QByteArray requestAI(QByteArray encrypted, const QByteArray &payload);
 inline QJsonObject responseDraft(const QByteArray &raw)
 {
@@ -88,7 +88,7 @@ inline QByteArray compose(const QString &root, QJsonObject inventory, QString sc
 inline QString disclosure()
 {
 	return "OpenAIに送信する情報\n"
-	       "・依頼文、現在の会話、スクリプトの全文\n"
+	       "・依頼文、回答を受け取った会話、スクリプトの全文\n"
 	       "・プロジェクトの全素材の相対パス、テキストの全文\n"
 	       "・画像の内容と解像度、音声の長さ\n"
 	       "・動画の長さ、解像度、先頭の静止画\n"
@@ -133,7 +133,7 @@ inline bool keyDialog(QWidget *parent, QString keyFile)
 		return false;
 	auto value = key->text().trimmed().toUtf8();
 	require(!value.contains('\r') && !value.contains('\n'), "キーの形式を確認してください");
-	saveFile(keyFile, protectKey(value, true));
+	saveFile(keyFile, protectLocalData(value, true));
 	return true;
 }
 } // namespace bc
