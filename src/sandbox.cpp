@@ -26,7 +26,8 @@ void check(BOOL ok, const char *what)
 std::string evaluate(const std::wstring &exe, const std::string &source)
 {
 	if (source.size() >= capacity)
-		throw std::runtime_error("Script too large");
+		throw ScriptError(
+			"スクリプトが実行時の容量上限を超えました。長い文字列や繰り返し処理を短くしてください。");
 	SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
 	Handle mapping{CreateFileMappingW(INVALID_HANDLE_VALUE, &sa, PAGE_READWRITE, 0, sizeof(Packet), nullptr)};
 	check(mapping.value != nullptr, "Shared memory");
@@ -98,14 +99,14 @@ std::string evaluate(const std::wstring &exe, const std::string &source)
 	}
 	check(ResumeThread(thread.value) != DWORD(-1), "Worker start");
 	if (WaitForSingleObject(process.value, 3000) != WAIT_OBJECT_0)
-		throw std::runtime_error("Script timed out");
+		throw ScriptError("Script timed out");
 	DWORD result = 1;
 	check(GetExitCodeProcess(process.value, &result), "Worker exit");
 	if (result > 1 || data->size >= capacity)
 		throw std::runtime_error("Worker failed: " + std::to_string(result));
 	std::string out(data->bytes, data->size);
 	if (result)
-		throw std::runtime_error(out);
+		throw ScriptError(out);
 	return out;
 }
 } // namespace bc

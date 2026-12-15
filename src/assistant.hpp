@@ -16,11 +16,11 @@ inline QJsonObject responseDraft(const QByteArray &raw)
 				continue;
 			auto draft = QJsonDocument::fromJson(content["text"].toString().toUtf8()).object();
 			require(draft["message"].isString() && draft["script"].isString(),
-				"回答の形式を確認できませんでした。");
+				"回答の形式が合わず、スクリプトを読み取れません。もう一度依頼してください。");
 			return draft;
 		}
 	}
-	throw std::runtime_error("回答を取得できませんでした。");
+	throw std::runtime_error("回答を取得できませんでした。少し待ってから、もう一度依頼してください。");
 }
 inline QByteArray compose(const QString &root, QJsonObject inventory, QString script, QString prompt, QString history,
 			  QString commands)
@@ -34,8 +34,18 @@ inline QByteArray compose(const QString &root, QJsonObject inventory, QString sc
 		auto path = v.toObject()["path"].toString();
 		auto file = localFile(root, path);
 		auto dir = path.section('/', 0, 0);
-		if (dir == "texts")
-			text(path + "\n" + QString::fromUtf8(readFile(file)));
+		if (dir == "texts") {
+			QFile source(file);
+			require(source.open(QIODevice::ReadOnly),
+				path + " を開けないため、依頼を送信できません。ファイルの読み取り権限を確認してください。");
+			auto bytes = source.read(capacity);
+			require(source.error() == QFileDevice::NoError,
+				path + " の読み込みに失敗しました。ファイルを確認してから再度依頼してください。");
+			require(bytes.size() < qsizetype(capacity),
+				path + " が2 MiB以上のため、依頼を送信できません。texts内の全テキストが送信対象です。"
+				       "このファイルを2 MiB未満にしてから再度依頼してください。不要な場合はプロジェクトの外へ移してください。");
+			text(path + "\n" + QString::fromUtf8(bytes));
+		}
 		if (dir != "images" && dir != "videos")
 			continue;
 		QImage image;
@@ -43,13 +53,15 @@ inline QByteArray compose(const QString &root, QJsonObject inventory, QString sc
 			videoInfo(file, &image);
 		else
 			image = QImage(file);
-		require(!image.isNull(), "画像を読み込めません " + path);
+		require(!image.isNull(),
+			"画像を読み込めないため送信できません。PNGまたはJPEGで保存し直してください。対象　" + path);
 		if (image.width() > 1024 || image.height() > 1024)
 			image = image.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 		QByteArray bytes;
 		QBuffer buffer(&bytes);
 		buffer.open(QIODevice::WriteOnly);
-		require(image.save(&buffer, "PNG"), "画像を変換できません");
+		require(image.save(&buffer, "PNG"),
+			"画像の変換に失敗しました。解像度を下げてから依頼してください。対象　" + path);
 		text(path);
 		input.append(
 			QJsonObject{{"type", "input_image"},
@@ -75,7 +87,16 @@ inline QByteArray compose(const QString &root, QJsonObject inventory, QString sc
 }
 inline QString disclosure()
 {
-	return "OpenAIに送信する情報\n・依頼文、会話、スクリプト\n・プロジェクトのテキストと画像\n・音声のファイル名と長さ\n・動画のファイル名、長さ、解像度、先頭の静止画\n・選択したOBSソースの名前、種類、配置とサイズ、シーン情報\n\n同意後は他のプロジェクトでも、依頼時にそのプロジェクトの素材を参照します。後から追加した素材も対象です。音声データ、動画本体、ライブ映像は送信しません。";
+	return "OpenAIに送信する情報\n"
+	       "・依頼文、現在の会話、スクリプトの全文\n"
+	       "・プロジェクトの全素材の相対パス、テキストの全文\n"
+	       "・画像の内容と解像度、音声の長さ\n"
+	       "・動画の長さ、解像度、先頭の静止画\n"
+	       "・OBSのキャンバスの幅と高さ\n"
+	       "・選択したOBSソースのシーン名、ソース名、種類、識別キー、座標、元のサイズ、拡大率、表示状態\n\n"
+	       "選択を解除したソースも、会話やスクリプトに残っている名前や識別キーを本文に含めて送ります。\n\n"
+	       "同意後は別のプロジェクトでも、依頼時にそのプロジェクトの素材を参照します。"
+	       "後で追加した素材も対象です。音声データ、動画本体、ライブ映像は送信しません。";
 }
 inline bool keyDialog(QWidget *parent, QString keyFile)
 {
@@ -107,7 +128,7 @@ inline bool keyDialog(QWidget *parent, QString keyFile)
 	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	layout->addWidget(buttons);
-	dialog.resize(450, 410);
+	dialog.resize(540, 530);
 	if (!dialog.exec() || !ok->isEnabled())
 		return false;
 	auto value = key->text().trimmed().toUtf8();

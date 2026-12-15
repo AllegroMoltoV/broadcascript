@@ -10,7 +10,7 @@ inline QString localFile(const QString &root, const QString &relative)
 	auto path = QDir(root).absoluteFilePath(relative);
 	QFileInfo info(path);
 	require(info.isFile() && !info.isSymLink() && !info.isJunction() && info.canonicalFilePath() == path,
-		"通常のファイルを指定してください " + relative);
+		"通常のファイルを確認できません。プロジェクト内に実ファイルを置いてください。対象　" + relative);
 	return path;
 }
 inline QString category(QString ext)
@@ -29,7 +29,8 @@ inline QString category(QString ext)
 inline QJsonObject videoInfo(const QString &path, QImage *image)
 {
 	Resource<AVFormatContext, avformat_close_input> f;
-	auto err = "動画を読み込めません " + QFileInfo(path).fileName();
+	auto err = "動画を読み込めません。再生できる動画をMP4、MOV、MKVのいずれかで追加し直してください。対象　" +
+		   QFileInfo(path).fileName();
 	auto fmt = av_find_input_format(path.endsWith(".mkv", Qt::CaseInsensitive) ? "matroska" : "mov");
 	require(fmt && avformat_open_input(&f.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(f.p, nullptr) >= 0,
@@ -83,7 +84,8 @@ inline void references(Media &m, const QString &root)
 		QDir dir(root + "/" + sub);
 		if (!dir.exists())
 			continue;
-		require(dir.canonicalPath() == dir.absolutePath(), "リンク参照不可 " + sub);
+		require(dir.canonicalPath() == dir.absolutePath(),
+			"リンク先の素材を使えません。プロジェクト内に通常のフォルダーを作成してください。対象　" + sub);
 		for (auto &f : dir.entryInfoList(QDir::Files)) {
 			if (category(f.suffix()) != sub)
 				continue;

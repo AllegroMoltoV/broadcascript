@@ -8,13 +8,17 @@ inline QPushButton *action(QLayout *box, QString title, QString id = {})
 	box->addWidget(b);
 	return b;
 }
-inline int compareScripts(QWidget *parent, QString left, QString right)
+inline int compareScripts(QWidget *parent, QString left, QString right, const QString &warning)
 {
 	QDialog dialog(parent);
 	dialog.setObjectName("conflict");
 	dialog.setWindowTitle("スクリプトの変更が競合しています");
 	auto layout = new QVBoxLayout(&dialog);
-	layout->addWidget(new QLabel("両方の内容を比較し、残す内容を選んでください。"));
+	auto note = new QLabel(warning.isEmpty()
+				       ? "残す内容を選んでください。「閉じる」で選択を保留し、次回も比較できます。"
+				       : warning);
+	note->setWordWrap(true);
+	layout->addWidget(note);
 	auto row = new QHBoxLayout;
 	layout->addLayout(row);
 	auto code = [&](QString label, QString text) {
