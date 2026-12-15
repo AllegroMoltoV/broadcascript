@@ -5,20 +5,7 @@
 #include <stdexcept>
 #include <string>
 namespace bc {
-QByteArray protectKey(QByteArray value, bool encrypt)
-{
-	DATA_BLOB in{DWORD(value.size()), reinterpret_cast<BYTE *>(value.data())}, out{};
-	bool ok =
-		encrypt ? CryptProtectData(&in, L"Broadcascript", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN,
-					   &out)
-			: CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
-	if (!ok)
-		throw std::runtime_error("APIキーを処理できません。設定で再登録してください。");
-	QByteArray result(reinterpret_cast<char *>(out.pbData), out.cbData);
-	SecureZeroMemory(out.pbData, out.cbData);
-	LocalFree(out.pbData);
-	return result;
-}
+QByteArray protectLocalData(QByteArray value, bool encrypt);
 struct InternetHandle {
 	HINTERNET h;
 	~InternetHandle()
@@ -29,7 +16,7 @@ struct InternetHandle {
 };
 QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 {
-	auto key = protectKey(encrypted, false);
+	auto key = protectLocalData(encrypted, false);
 	const auto check = [](bool ok) {
 		if (!ok)
 			throw std::runtime_error("OpenAIへの接続に失敗しました。ネットワークを確認してください。");
@@ -46,7 +33,8 @@ QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 		       std::wstring(key.begin(), key.end());
 	key.fill(0);
 	if (payload.size() > MAXDWORD)
-		throw std::runtime_error("送信する素材が大きすぎます。");
+		throw std::runtime_error(
+			"素材の合計サイズが大きすぎて送信できません。不要な素材をプロジェクトの外に移してから再度依頼してください。");
 	BOOL sent = WinHttpSendRequest(req.h, headers.c_str(), DWORD(headers.size()),
 				       const_cast<char *>(payload.constData()), DWORD(payload.size()),
 				       DWORD(payload.size()), 0);
@@ -58,7 +46,9 @@ QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 	if (status == 401)
 		throw std::runtime_error("OpenAIの認証に失敗しました。設定でAPIキーを確認してください。");
 	if (status != 200)
-		throw std::runtime_error("OpenAI API エラー HTTP " + std::to_string(status));
+		throw std::runtime_error(
+			"OpenAIから回答を取得できませんでした。時間をおいて再度依頼してください。繰り返し発生する場合はエラー番号を控えてください。HTTP " +
+			std::to_string(status));
 	QByteArray buffer;
 	char chunk[16384];
 	DWORD count;

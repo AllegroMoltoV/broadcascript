@@ -46,6 +46,42 @@ public:
 		setPlaceholderText(hint);
 	}
 };
+struct RecordingSettings {
+	config_t *profile = obs_frontend_get_profile_config();
+	bool advanced = profile && QString::fromUtf8(config_get_string(profile, "Output", "Mode"))
+						   .compare("Advanced", Qt::CaseInsensitive) == 0;
+	const char *section = advanced ? "AdvOut" : "SimpleOutput";
+	bool custom = advanced && QString::fromUtf8(config_get_string(profile, section, "RecType"))
+						  .compare("FFmpeg", Qt::CaseInsensitive) == 0;
+	bool url = custom && !config_get_bool(profile, section, "FFOutputToFile");
+
+	QString path() const
+	{
+		return QString::fromUtf8(config_get_string(profile, section,
+							   custom     ? "FFFilePath"
+							   : advanced ? "RecFilePath"
+								      : "FilePath"));
+	}
+	QString format() const
+	{
+		if (custom)
+			return QString::fromUtf8(config_get_string(profile, section, "FFExtension"));
+		if (!advanced && QString::fromUtf8(config_get_string(profile, section, "RecQuality")) == "Lossless")
+			return "avi";
+		auto value = QString::fromUtf8(config_get_string(profile, section, "RecFormat2"));
+		if (value == "mp4" && config_get_bool(profile, "Video", "AutoRemux"))
+			return "mkv（録画後にmp4へ自動変換）";
+		return value;
+	}
+	static QString urlHelp()
+	{
+		return "OBSが映像をURLに送信する設定になっているため、Broadcascriptから録画を開始できません。\n"
+		       "録画するには、映像をファイルに保存する設定が必要です。\n\n"
+		       "1. OBSの「設定」→「出力」→「録画」を開きます。\n"
+		       "2. 「FFmpeg出力の種類」を「ファイルに出力」に変更します。\n"
+		       "3. 保存先を指定し、「OK」を押します。";
+	}
+};
 class Dock : public QWidget {
 	enum State { Idle, Preparing, Waiting, Playing, Stopping };
 	uint64_t lastFrame = 0;
@@ -55,12 +91,12 @@ class Dock : public QWidget {
 	bool owned = false, requesting = false, accepted = false, syncing = false;
 	QString root, data, reason, config, keyFile;
 	QByteArray saved;
-	QSet<QString> selected;
+	QSet<QString> selected, requestSelection;
 	std::unique_ptr<QSettings> settings;
 	std::unique_ptr<Player> player;
 	QElapsedTimer clock;
 	bool firstFrame = false;
-	QTimer tick, poll, autosave, scanLater, answer;
+	QTimer tick, poll, autosave, scanLater, answer, draftSave;
 	QFileSystemWatcher watcher;
 	QLabel *status = new QLabel("待機中"), *fileState = new QLabel, *selectionHint = new QLabel;
 	QLineEdit *folder = new QLineEdit;
@@ -80,17 +116,83 @@ class Dock : public QWidget {
 	QLabel *waiting = new QLabel;
 	QPushButton *recordButton = nullptr;
 	int dots = 0;
-	QString history, base, requestRoot;
+	QString history, base, requestRoot, pendingRequest;
 	std::future<QJsonObject> result;
 	quint64 version = 0, requestVersion = 0;
-	bool sending = false, blocked = false, dirty = false;
+	bool sending = false, blocked = false, dirty = false, promptDirty = false;
 
 	QJsonObject inventory;
 	QString file() const { return root + "/main.js"; }
+	QString recoveryFile(const QString &path) const
+	{
+		return config + "/draft-" +
+		       QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex() + ".js";
+	}
+	void protectDraft(const QByteArray &bytes)
+	{
+		try {
+			saveFile(recoveryFile(root), bytes);
+		} catch (const std::exception &) {
+			throw std::runtime_error(
+				"OBSの設定フォルダーに編集中のスクリプトを退避できません。"
+				"OBSを終了する前に内容を別のファイルへコピーし、空き容量と書き込み権限を確認してください。");
+		}
+	}
+	void clearDraft()
+	{
+		auto path = recoveryFile(root);
+		require(!QFile::exists(path) || QFile::remove(path),
+			"解決済みの退避ファイルを削除できません。次回の比較で保存済みの内容を確認してください。\n" +
+				path);
+	}
 	QString selectionKey() const
 	{
 		return "sources/" +
 		       QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
+	}
+	QString promptFile(const QString &path) const
+	{
+		return config + "/prompt-" +
+		       QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Sha256).toHex() + ".dpapi";
+	}
+	QString readPrompt(const QString &path) const
+	{
+		QFile f(promptFile(path));
+		if (!f.exists())
+			return {};
+		try {
+			if (f.open(QIODevice::ReadOnly)) {
+				auto bytes = f.readAll();
+				if (f.error() == QFileDevice::NoError)
+					return QString::fromUtf8(protectLocalData(bytes, false));
+			}
+		} catch (const std::exception &) {
+		}
+		throw std::runtime_error("AIチャットの下書きを復元できません。保存時と同じWindowsアカウントで開き、読み取り権限を確認してください。");
+	}
+	void savePrompt()
+	{
+		if (root.isEmpty() || !promptDirty)
+			return;
+		draftSave.stop();
+		auto path = promptFile(root);
+		try {
+			if (prompt->document()->isEmpty())
+				require(!QFile::exists(path) || QFile::remove(path), "下書きを削除できません。");
+			else
+				saveFile(path, protectLocalData(prompt->toPlainText().toUtf8(), true));
+		} catch (const std::exception &) {
+			throw std::runtime_error("AIチャットの下書きを保存できません。入力内容を別の場所にコピーし、OBSの設定フォルダーの書き込み権限と空き容量を確認してください。");
+		}
+		promptDirty = false;
+	}
+	void appendPrompt(const QString &text)
+	{
+		auto cursor = prompt->textCursor();
+		cursor.movePosition(QTextCursor::End);
+		cursor.insertText((cursor.position() ? QStringLiteral("\n\n") : QString()) + text);
+		prompt->setTextCursor(cursor);
+		prompt->setFocus();
 	}
 	void message(QString s) { status->setText(s); }
 	void error(QString msg, bool script = false)
@@ -105,7 +207,7 @@ class Dock : public QWidget {
 			auto ask = box->addButton("AIに修正を依頼", QMessageBox::ActionRole);
 			connect(ask, &QPushButton::clicked, this, [=] {
 				tabs->setCurrentIndex(0);
-				prompt->setPlainText("このエラーを修正してください。\n" + msg);
+				appendPrompt("このエラーを修正してください。\n" + msg);
 			});
 			auto match = QRegularExpression("(?:<anonymous>|anonymous|main\\.js):(\\d+)").match(msg);
 			int n = match.hasMatch() ? match.captured(1).toInt() : 0;
@@ -129,14 +231,21 @@ class Dock : public QWidget {
 			error(QString::fromUtf8(e.what()));
 		}
 	}
+	void updateRecordButton()
+	{
+		if (!recordButton)
+			return;
+		RecordingSettings output;
+		recordButton->setEnabled(output.profile && !output.url && state == Idle && !sending);
+		recordButton->setToolTip(output.url ? RecordingSettings::urlHelp() : QString());
+	}
 	void busy(bool b)
 	{
 		for (auto button : actions)
 			button->setDisabled(b);
 		projects->setEnabled(!b && !sending);
 		stop->setEnabled(b);
-		if (recordButton)
-			recordButton->setEnabled(!b && !sending);
+		updateRecordButton();
 		stop->setText(b && recordAfterPrepare ? "■ 録画を停止" : "■ 停止");
 	}
 	void loadText(QByteArray value)
@@ -150,55 +259,70 @@ class Dock : public QWidget {
 		blocked = false;
 		fileState->setText("保存済み");
 	}
-	void sync(bool flush = false)
+	void sync(bool flush = false, bool closing = false)
 	{
 		if (root.isEmpty() || syncing)
 			return;
 		QScopedValueRollback<bool> lock(syncing, true);
 		auto latest = readFile(localFile(root, "main.js"));
 		auto ours = editor->toPlainText().toUtf8();
-		if (latest != saved) {
-			if (dirty && latest != ours) {
-				if (blocked && !flush)
-					return;
-				int take = compareScripts(this, QString::fromUtf8(ours), QString::fromUtf8(latest));
-				if (take == 0) {
-					blocked = true;
-					fileState->setText("競合中");
-					return;
-				}
-				require(readFile(localFile(root, "main.js")) == latest,
-					"外部で再度変更されました。もう一度比較してください。");
-				if (take == 2) {
-					loadText(latest);
-					return;
-				}
-				saved = latest;
-				flush = true;
-			} else {
+		if (blocked || latest != saved) {
+			if (!dirty || latest == ours) {
+				if (blocked)
+					clearDraft();
 				loadText(latest);
 				fileState->setText("外部の変更を反映済み");
 				return;
 			}
+			if (closing || (blocked && !flush))
+				return;
+			blocked = true;
+			autosave.stop();
+			fileState->setText("競合中");
+			QString warning;
+			try {
+				protectDraft(ours);
+			} catch (const std::exception &e) {
+				warning = QString::fromUtf8(e.what());
+			}
+			int take = compareScripts(this, QString::fromUtf8(ours), QString::fromUtf8(latest), warning);
+			if (!take) {
+				if (!warning.isEmpty())
+					fileState->setText("競合中・退避失敗");
+				return;
+			}
+			require(readFile(localFile(root, "main.js")) == latest,
+				"比較中に外部で変更がありました。再生ボタンを押して、もう一度比較してください。");
+			if (take == 2) {
+				loadText(latest);
+				clearDraft();
+				return;
+			}
+			flush = true;
 		}
 		if (flush && dirty) {
-			if (ours != saved) {
-				require(ours.size() < qsizetype(capacity), "スクリプトが大きすぎます。");
-				require(readFile(localFile(root, "main.js")) == saved,
-					"外部の変更を確認してください。");
+			if (ours != latest) {
+				require(ours.size() < qsizetype(capacity),
+					"スクリプトを保存できません。2 MiB未満に短くしてください。");
+				require(readFile(localFile(root, "main.js")) == latest,
+					"保存直前に外部でファイルが変更されました。もう一度操作し、比較画面で残す内容を選んでください。");
 				saveFile(file(), ours);
 				saved = ours;
 			}
 			dirty = false;
 			fileState->setText("保存済み");
-			blocked = false;
+			if (blocked) {
+				blocked = false;
+				clearDraft();
+			}
 		}
 	}
 	void save()
 	{
 		require(!root.isEmpty(), "プロジェクトを開いてください");
 		sync(true);
-		require(!syncing && !dirty, "スクリプトの競合を解消してください。");
+		require(!syncing && !dirty,
+			"編集中の内容と外部の変更が競合しています。もう一度操作し、比較画面で残す内容を選んでください。");
 	}
 	void refresh()
 	{
@@ -211,7 +335,8 @@ class Dock : public QWidget {
 		inv.restrictTo(selected);
 		inventory = inv.json(media);
 		auto index = root + "/scene.json";
-		require(!QFileInfo(index).isSymLink(), "素材一覧のリンクは使用できません");
+		require(!QFileInfo(index).isSymLink(),
+			"素材一覧を更新できません。プロジェクト内のscene.jsonに設定したリンクを外してください。");
 		auto bytes = QJsonDocument(inventory).toJson();
 		if (!QFile::exists(index) || readFile(index) != bytes)
 			saveFile(index, bytes);
@@ -235,9 +360,10 @@ class Dock : public QWidget {
 			auto item = new QListWidgetItem(o["scene"].toString() + " / " + o["name"].toString(), sources);
 			item->setData(Qt::UserRole, o["key"].toString());
 		}
-		selectionHint->setText(selected.size() > inv.list.size()
-					       ? "見つからないソースがあります。選び直してください。"
-					       : "ダブルクリックでキーをコピー");
+		selectionHint->setText(
+			selected.size() > inv.list.size()
+				? "選んだソースの一部が見つかりません。「OBSから選択」で選び直してください。"
+				: "ダブルクリックでキーをコピー");
 		QStringList watch{root};
 		for (QString dir : {"images", "audio", "texts", "videos"})
 			if (QDir(root + "/" + dir).exists())
@@ -255,11 +381,10 @@ class Dock : public QWidget {
 	void choose()
 	{
 		QSet<QString> keys = selected;
-		if (!selectItems(this, keys))
+		if (!selectItems(this, keys) || keys == selected)
 			return;
 		selected = keys;
 		settings->setValue(selectionKey(), QStringList(selected.begin(), selected.end()));
-		++version;
 		refresh();
 	}
 	void addFiles(QStringList paths)
@@ -268,15 +393,20 @@ class Dock : public QWidget {
 			QFileInfo f(path);
 			auto sub = category(f.suffix());
 			require(!sub.isEmpty() && f.isFile() && !f.isSymLink(),
-				"対応形式のファイルを選択してください " + f.fileName());
+				"このファイルを追加できません。ヘルプの対応形式を確認し、リンク先の実ファイルを選んでください。対象　" +
+					f.fileName());
 			auto dir = root + "/" + sub;
 			require(QDir().mkpath(dir) && QDir(dir).canonicalPath() == dir,
-				"通常のフォルダーを指定してください");
+				"素材の保存先を作成できません。プロジェクト内のフォルダーと書き込み権限を確認してください。");
 			auto dest = dir + "/" + f.fileName();
 			if (f.absoluteFilePath() == dest)
 				continue;
-			require(!QFile::exists(dest), "同名のファイルがあります " + f.fileName());
-			require(QFile::copy(path, dest), "ファイルを追加できません " + f.fileName());
+			require(!QFile::exists(dest),
+				"同名のファイルがあるため追加できません。追加するファイルの名前を変えてください。対象　" +
+					f.fileName());
+			require(QFile::copy(path, dest),
+				"ファイルをコピーできません。プロジェクトの書き込み権限と空き容量を確認してください。対象　" +
+					f.fileName());
 		}
 		refresh();
 	}
@@ -329,7 +459,7 @@ class Dock : public QWidget {
 		auto leaf = name->text().trimmed(), dir = QDir::fromNativeSeparators(loc->text());
 		require(!leaf.isEmpty() && !leaf.contains(QRegularExpression(R"([\\/:*?"<>|])")) &&
 				!leaf.endsWith('.') && QDir::isAbsolutePath(dir) && !dir.startsWith("//"),
-			"プロジェクト名と保存場所を確認してください。");
+			"プロジェクトを作成できません。名前にパスの区切り文字や末尾のピリオドを使わず、「参照」でこのPCの保存先を選んでください。");
 		if (!root.isEmpty())
 			save();
 		auto target = QDir(dir).filePath(leaf);
@@ -338,7 +468,9 @@ class Dock : public QWidget {
 		QDir dest(target);
 		for (QString path : {"images", "audio", "texts", "videos", ".agents/skills/broadcascript",
 				     ".claude/skills/broadcascript"})
-			require(dest.mkpath(path), "フォルダーを作成できません");
+			require(dest.mkpath(path),
+				"プロジェクトのフォルダーを作成できません。保存先の書き込み権限と空き容量を確認してください。対象　" +
+					path);
 		for (QString tool : {".agents", ".claude"})
 			saveFile(dest.filePath(tool + "/skills/broadcascript/SKILL.md"), readFile(data + "/SKILL.md"));
 		saveFile(dest.filePath("main.js"), "// Broadcascript\n");
@@ -349,7 +481,6 @@ class Dock : public QWidget {
 	{
 		history.clear();
 		chat->clear();
-		prompt->clear();
 		intro->show();
 		++version;
 	}
@@ -361,16 +492,32 @@ class Dock : public QWidget {
 		autosave.stop();
 		dir = QDir::fromNativeSeparators(dir);
 		require(QDir::isAbsolutePath(dir) && !dir.startsWith("//"),
-			"ローカルのプロジェクトを選択してください。");
+			"この場所からプロジェクトを開けません。このPCのフォルダーを指定してください。");
 		auto path = QDir(dir).canonicalPath();
 		require(!path.isEmpty() && !path.startsWith("//") && QDir(path + "/audio").exists() &&
 				QDir(path + "/images").exists(),
-			"Broadcascriptのプロジェクトを選択してください。");
+			"プロジェクトを開けません。main.jsとimages、audioフォルダーが入った場所を選んでください。");
 		auto bytes = readFile(localFile(path, "main.js"));
+		QFile draft(recoveryFile(path));
+		QByteArray pending;
+		bool recover = draft.exists();
+		if (recover) {
+			require(draft.open(QIODevice::ReadOnly),
+				"退避したスクリプトを開けません。読み取り権限を確認してください。");
+			pending = draft.readAll();
+			require(draft.error() == QFileDevice::NoError && pending.size() == draft.size(),
+				"退避したスクリプトを読み込めません。ファイルを確認してください。\n" +
+					draft.fileName());
+			draft.close();
+		}
+		savePrompt();
+		auto draftText = readPrompt(path);
 		root = path;
 		auto keys = settings->value(selectionKey()).toStringList();
 		selected = QSet<QString>(keys.begin(), keys.end());
 		resetChat();
+		prompt->setPlainText(draftText);
+		promptDirty = false;
 		loadText(bytes);
 		folder->setText(root);
 		projects->setText(QFileInfo(root).fileName());
@@ -388,6 +535,21 @@ class Dock : public QWidget {
 		sources->clear();
 		assets->clear();
 		inventory = {};
+		if (recover) {
+			if (pending == bytes)
+				clearDraft();
+			else {
+				loadText(pending);
+				saved = bytes;
+				dirty = blocked = true;
+				fileState->setText("競合中");
+				tabs->setCurrentIndex(1);
+				QTimer::singleShot(0, this, [this, path] {
+					if (root == path && blocked)
+						ui([this] { sync(true); });
+				});
+			}
+		}
 		refresh();
 	}
 	void open()
@@ -403,8 +565,7 @@ class Dock : public QWidget {
 		setup->setVisible(!has);
 		prompt->setEnabled(has);
 		send->setEnabled(has && !sending && !prompt->toPlainText().trimmed().isEmpty());
-		if (recordButton)
-			recordButton->setEnabled(state == Idle && !sending);
+		updateRecordButton();
 	}
 	void preferences()
 	{
@@ -439,7 +600,8 @@ class Dock : public QWidget {
 							  "このPCに保存したキーを削除します。続けますか？") !=
 				    QMessageBox::Yes)
 					return;
-				require(QFile::remove(keyFile), "キーを削除できませんでした。");
+				require(QFile::remove(keyFile),
+					"保存したAPIキーを削除できません。OBSの設定フォルダーの書き込み権限を確認してください。");
 				resetChat();
 				update();
 			});
@@ -502,6 +664,7 @@ class Dock : public QWidget {
 		auto task = prompt->toPlainText().trimmed();
 		base = editor->toPlainText();
 		requestVersion = version;
+		requestSelection = selected;
 		requestRoot = root;
 		auto commands = QString::fromUtf8(readFile(data + "/SKILL.md")).section("Write synchronous", 1);
 		auto snapshot = inventory;
@@ -516,7 +679,7 @@ class Dock : public QWidget {
 			auto payload = compose(dir, snapshot, script, task, previous, commands);
 			return responseDraft(requestAI(encrypted, payload));
 		});
-		history += "\nUser: " + task;
+		pendingRequest = prompt->toPlainText();
 		post(task, true);
 		intro->hide();
 		sending = true;
@@ -545,37 +708,52 @@ class Dock : public QWidget {
 			auto reply = result.get();
 			auto msg = reply["message"].toString().trimmed();
 			auto script = reply["script"].toString();
-			history += "\nAssistant: " + msg;
+			require(!msg.isEmpty() || (!script.trimmed().isEmpty() && script != base),
+				"回答が空でした。もう一度依頼してください。");
+			history += "\nUser: " + pendingRequest.trimmed() + "\nAssistant: " + msg;
+			pendingRequest.clear();
 			if (script.trimmed().isEmpty() || script == base) {
-				require(!msg.isEmpty(), "回答が空でした。もう一度依頼してください。");
 				post(msg);
 				return;
 			}
 			auto bytes = script.toUtf8();
-			require(bytes.size() < qsizetype(capacity), "スクリプトが大きすぎます。");
+			require(bytes.size() < qsizetype(capacity),
+				"AIのスクリプトが大きすぎて保存できません。2 MiB未満に収まるよう、短いスクリプトを依頼してください。");
 			require(requestRoot == root && requestVersion == version && !dirty && !syncing && !blocked &&
 					editor->toPlainText() == base && readFile(localFile(root, "main.js")) == saved,
 				"依頼後の編集を保持しました。最新のスクリプトで再依頼してください。");
+			require(requestSelection == selected,
+				"依頼後にOBSソースの選択が変わったため、AIの変更を保存できません。「素材」で使うソースを確認してから再度依頼してください。");
 			saveFile(file(), bytes);
 			loadText(bytes);
 			history += "\nEditor: Saved.";
 			post((msg.isEmpty() ? QString() : msg + "\n\n") + "✓ スクリプトを更新しました");
 		} catch (const std::exception &e) {
-			history += "\nEditor: No update was saved.";
-			post("スクリプトは更新されていません。\n" + QString::fromUtf8(e.what()));
+			QString info = "スクリプトは更新されていません。\n" + QString::fromUtf8(e.what());
+			if (pendingRequest.isEmpty()) {
+				history += "\nEditor: No update was saved.";
+			} else {
+				info += "\n今回の依頼を次の会話には含めません。";
+				if (prompt->document()->isEmpty())
+					prompt->setPlainText(pendingRequest);
+				else
+					info += "再送する場合は上の依頼文をコピーしてください。";
+				pendingRequest.clear();
+			}
+			post(info);
 		}
 	}
 	void completion(QString path, double seconds)
 	{
 		auto f = QFileInfo(path);
 		if (path.isEmpty() || !f.isFile() || !f.size()) {
-			error("今回の録画ファイルを確認できません。OBSの録画先を確認してください。");
+			error("OBSから通知された場所に録画ファイルを確認できません。OBSの「ファイル」→「録画を表示」で出力先を確認してください。");
 			return;
 		}
 		auto box = new QMessageBox(QMessageBox::Information, "録画完了",
 					   "録画が完了しました\n" + f.fileName() + "\n" +
-						   QDir::toNativeSeparators(f.absolutePath()) + "\n録画時間　" +
-						   durationText(seconds),
+						   QDir::toNativeSeparators(f.absolutePath()) +
+						   "\n再生開始から録画停止の通知まで　" + durationText(seconds),
 					   QMessageBox::Close, this);
 		box->setTextFormat(Qt::PlainText);
 		box->setAttribute(Qt::WA_DeleteOnClose);
@@ -602,7 +780,7 @@ class Dock : public QWidget {
 			recording = nullptr;
 		}
 	}
-	void finish(QString msg)
+	void finish(QString msg, bool failed = false)
 	{
 		tick.stop();
 		detach();
@@ -613,7 +791,7 @@ class Dock : public QWidget {
 		scanLater.start();
 		busy(false);
 		message(msg);
-		if (msg.contains("失敗") || msg.contains("タイムアウト") || msg.contains("確認できません"))
+		if (failed)
 			error(msg);
 	}
 	void halt(QString msg)
@@ -634,19 +812,25 @@ class Dock : public QWidget {
 	}
 	void start(bool record)
 	{
-		require(!record || !sending, "AIの回答を待っています。");
+		RecordingSettings output;
+		if (record) {
+			require(output.profile,
+				"OBSの録画設定を読み込めません。プロファイルを選び直してから録画してください。");
+			require(!output.url, RecordingSettings::urlHelp());
+		}
+		require(!record || !sending, "AIの回答を待っています。回答が届いてから録画してください。");
 		require(state == Idle && !obs_frontend_recording_active() && !obs_frontend_streaming_active() &&
 				!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
-			"他の出力を終了してください");
-		require(!obs_frontend_preview_program_mode_active(), "スタジオモードを解除してください");
+			"OBSで他の出力が動作中です。録画・配信・仮想カメラ・リプレイバッファを停止してから、もう一度操作してください。");
+		require(!obs_frontend_preview_program_mode_active(),
+			"スタジオモードでは再生・録画を開始できません。OBSの「スタジオモード」を押して解除してください。");
 		save();
 		auto p = std::make_unique<Player>();
 		p->compile(root, data, saved);
 		if (record && settings->value("confirm", true).toBool()) {
 			auto confirmedVersion = version;
-			auto profile = obs_frontend_get_profile_config();
-			bool advanced = qstricmp(config_get_string(profile, "Output", "Mode"), "Advanced") == 0;
-			auto mask = config_get_uint(profile, advanced ? "AdvOut" : "SimpleOutput", "RecTracks");
+			auto mask = config_get_uint(output.profile, output.section,
+						    output.custom ? "FFAudioMixes" : "RecTracks");
 			QStringList routes;
 			for (int i = 1; i < MAX_CHANNELS; i++) {
 				OBSSourceAutoRelease s = obs_get_output_source(i);
@@ -658,15 +842,11 @@ class Dock : public QWidget {
 			if (!routes.empty())
 				msg += "\n同時に収録される可能性がある音源\n" + routes.join("\n");
 
-			auto section = advanced ? "AdvOut" : "SimpleOutput";
-			auto path = config_get_string(profile, section, advanced ? "RecFilePath" : "FilePath");
-			auto format = config_get_string(profile, section, "RecFormat2");
 			obs_video_info vi{};
 			obs_get_video_info(&vi);
 			QString details =
 				QString("OBSの録画設定で収録します。\n保存先　%1\n形式　%2\n%3 × %4　%5 fps\nファイル名は録画完了後に表示します。\n\n")
-					.arg(QString::fromUtf8(path))
-					.arg(QString::fromUtf8(format))
+					.arg(output.path(), output.format())
 					.arg(vi.output_width)
 					.arg(vi.output_height)
 					.arg(vi.fps_den ? double(vi.fps_num) / vi.fps_den : 0);
@@ -684,7 +864,7 @@ class Dock : public QWidget {
 			require(!sending && confirmedVersion == version,
 				"スクリプトが更新されました。録画をやり直してください。");
 			require(!obs_frontend_recording_active() && !obs_frontend_streaming_active(),
-				"別の出力が開始されました");
+				"別の出力が始まったため録画を中止しました。OBSで出力を終了してから録画をやり直してください。");
 		}
 		p->prepare(selected);
 		recordAfterPrepare = record;
@@ -706,7 +886,9 @@ class Dock : public QWidget {
 	{
 		require(!obs_frontend_recording_active() && !obs_frontend_streaming_active() &&
 				!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
-			"他の出力が開始されました");
+			"他の出力が始まったため準備を中止しました。OBSで出力を終了してからもう一度操作してください。");
+		if (recordAfterPrepare)
+			require(!RecordingSettings{}.url, RecordingSettings::urlHelp());
 		clock.restart();
 		state = recordAfterPrepare ? Waiting : Playing;
 		if (recordAfterPrepare) {
@@ -716,7 +898,8 @@ class Dock : public QWidget {
 			obs_frontend_recording_start();
 			requesting = false;
 			if (state == Waiting && !accepted)
-				finish("録画開始に失敗しました");
+				finish("OBSで録画開始に失敗しました。「設定」→「出力」で録画先とエンコーダーを確認してください。",
+				       true);
 		} else
 			message("再生中");
 	}
@@ -725,7 +908,8 @@ class Dock : public QWidget {
 		double t = clock.elapsed() / 1000.;
 		if (state == Preparing) {
 			if (t > 10) {
-				finish("描画の準備がタイムアウトしました");
+				finish("描画の準備がタイムアウトしました。OBSのプレビューが更新される状態に戻してから、もう一度操作してください。",
+				       true);
 				return;
 			}
 			auto frame = obs_get_video_frame_time();
@@ -738,7 +922,8 @@ class Dock : public QWidget {
 		}
 		if (state == Waiting) {
 			if (t > 10)
-				finish("録画開始を確認できません。OBSの録画状態をご確認ください");
+				finish("OBSから録画開始の通知が届きません。録画中の場合はOBSで録画を停止し、出力設定を確認してください。",
+				       true);
 			return;
 		}
 		if (state != Playing)
@@ -774,12 +959,20 @@ class Dock : public QWidget {
 		}
 		if (e == OBS_FRONTEND_EVENT_EXIT || e == OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN ||
 		    e == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING) {
-			if (self->dirty && !self->syncing && !self->blocked) {
+			self->ui([self] { self->savePrompt(); });
+			if (self->dirty && !self->syncing) {
 				try {
-					if (readFile(localFile(self->root, "main.js")) == self->saved)
-						self->sync(true);
+					self->sync(true, true);
 				} catch (const std::exception &) {
-					blog(LOG_WARNING, "Broadcascript: pending edits could not be saved");
+					blog(LOG_WARNING,
+					     "Broadcascript: saving main.js failed, keeping a local draft");
+				}
+				if (self->dirty) {
+					try {
+						self->protectDraft(self->editor->toPlainText().toUtf8());
+					} catch (const std::exception &ex) {
+						blog(LOG_ERROR, "Broadcascript: %s", ex.what());
+					}
 				}
 			}
 			if (self->state != Idle)
@@ -812,20 +1005,30 @@ class Dock : public QWidget {
 		} else if (e == OBS_FRONTEND_EVENT_RECORDING_STOPPED && self->state != Idle) {
 			auto time = self->clock.elapsed() / 1000.;
 			bool tracked = self->recording.Get() != nullptr;
-			auto code = self->resultCode.load();
 			auto raw = tracked ? obs_frontend_get_last_recording() : nullptr;
 			auto path = QString::fromUtf8(raw);
 			bfree(raw);
-			self->finish(self->reason.isEmpty() ? "録画停止" : self->reason);
-			if (tracked) {
-				QTimer::singleShot(0, self, [self, path, time, code] {
-					if (code == OBS_OUTPUT_SUCCESS)
-						self->completion(path, time);
-					else
-						self->error(
-							"録画の正常終了を確認できません。OBSのログと保存先を確認してください。");
-				});
+			if (!tracked) {
+				self->finish("録画停止");
+				return;
 			}
+			// FFmpeg can notify the frontend from inside the stop signal, before onStop runs.
+			self->state = Stopping;
+			QTimer::singleShot(0, self, [self, path, time] {
+				if (self->state != Stopping || !self->recording.Get())
+					return;
+				self->finish(self->reason.isEmpty() ? "録画停止" : self->reason);
+				if (self->firstFrame)
+					self->error(
+						"スクリプトの再生前に録画を停止したため、演出を収録できませんでした。"
+						"録画ファイルが残っていても再生できない場合があります。もう一度「録画」を押し、演出が始まるまでお待ちください。");
+				else if (self->resultCode.load() == OBS_OUTPUT_SUCCESS)
+					self->completion(path, time);
+				else
+					self->error(
+						"OBSから録画の正常終了を確認できません。保存先の空き容量と録画ファイルを確認し、"
+						"OBSの「ヘルプ」→「ログファイル」でエラーを確認してください。");
+			});
 		} else if (e == OBS_FRONTEND_EVENT_RECORDING_PAUSED && self->owned)
 			self->halt("録画が一時停止されました");
 	}
@@ -835,12 +1038,15 @@ class Dock : public QWidget {
 			f();
 		} catch (const std::exception &ex) {
 			auto msg = QString::fromUtf8(ex.what());
+			bool script = dynamic_cast<const ScriptError *>(&ex) != nullptr;
+			if (script)
+				msg.prepend(
+					"スクリプトを実行できません。以下の内容を確認し、スクリプトを修正して再生してください。\n\n");
 			if (state != Idle)
 				halt(msg);
 			else
 				message("開始できません");
-			error(msg, msg.contains("素材") || msg.contains("Error") || msg.contains("重複") ||
-					   msg == noScriptActions || msg == invalidScriptDuration || msg.contains("main.js"));
+			error(msg, script);
 		}
 	}
 
@@ -862,10 +1068,12 @@ class Dock : public QWidget {
 		menu->addAction("プロジェクトを閉じる", this, [this] {
 			ui([this] {
 				save();
+				savePrompt();
 				settings->remove("last");
 				root.clear();
 				loadText({});
 				resetChat();
+				prompt->clear();
 				folder->clear();
 				pages->setCurrentIndex(0);
 				projects->hide();
@@ -903,7 +1111,7 @@ class Dock : public QWidget {
 		initial->addWidget(examples);
 		connect(examples, &QComboBox::textActivated, this, [this, examples](QString s) {
 			if (examples->currentIndex() > 0)
-				prompt->setPlainText(s);
+				appendPrompt(s);
 		});
 		ai->addWidget(chat, 1);
 		chat->setOpenLinks(false);
@@ -923,7 +1131,13 @@ class Dock : public QWidget {
 		prompt->submit = [this] {
 			send->click();
 		};
-		connect(prompt, &QPlainTextEdit::textChanged, this, [this] { updateKey(); });
+		draftSave.setSingleShot(true);
+		connect(&draftSave, &QTimer::timeout, this, [this] { ui([this] { savePrompt(); }); });
+		connect(prompt, &QPlainTextEdit::textChanged, this, [this] {
+			updateKey();
+			promptDirty = true;
+			draftSave.start(350);
+		});
 		connect(send, &QPushButton::clicked, this, [this] {
 			try {
 				startRequest();
@@ -951,7 +1165,7 @@ class Dock : public QWidget {
 			editor->resetCheck();
 			++version;
 			dirty = true;
-			fileState->setText("保存待ち");
+			fileState->setText(blocked ? "競合中・退避待ち" : "保存待ち");
 			autosave.start();
 		});
 		editor->setup(data + "/../broadcascript-js.exe");
@@ -960,7 +1174,11 @@ class Dock : public QWidget {
 		autosave.setInterval(400);
 		connect(&autosave, &QTimer::timeout, this, [this] {
 			try {
-				sync(true);
+				if (blocked) {
+					protectDraft(editor->toPlainText().toUtf8());
+					fileState->setText("競合中・退避済み");
+				} else
+					sync(true);
 			} catch (const std::exception &e) {
 				fileState->setText("保存失敗");
 				error(QString::fromUtf8(e.what()));
@@ -1062,6 +1280,7 @@ public:
 		tick.setTimerType(Qt::PreciseTimer);
 		connect(&tick, &QTimer::timeout, this, [this] { guard([this] { step(); }); });
 		connect(&poll, &QTimer::timeout, this, [this] {
+			updateRecordButton();
 			try {
 				sync();
 			} catch (const std::exception &e) {

@@ -10,11 +10,11 @@ static void offlineAI(const QString &root)
 {
 	try {
 		auto key = QUuid::createUuid().toByteArray();
-		auto encrypted = bc::protectKey(key, true);
-		bool ok = key != encrypted && bc::protectKey(encrypted, false) == key;
+		auto encrypted = bc::protectLocalData(key, true);
+		bool ok = key != encrypted && bc::protectLocalData(encrypted, false) == key;
 		encrypted[0] ^= 1;
 		try {
-			bc::protectKey(encrypted, false);
+			bc::protectLocalData(encrypted, false);
 			ok = false;
 		} catch (const std::exception &) {
 		}
@@ -188,6 +188,30 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 				pass = saved.contains("captionStyle(") && transcript.count("更新しました") == 2 &&
 				       editor->toPlainText().toUtf8() == saved &&
 				       chat->horizontalScrollBar()->maximum() == 0;
+				{
+					QDir().mkpath(root + "/texts");
+					QFile oversized(root + "/texts/blocked.txt");
+					pass &= oversized.open(QIODevice::WriteOnly | QIODevice::NewOnly) &&
+						oversized.resize(bc::capacity);
+					oversized.close();
+					if (!pass) {
+						timer->stop();
+						blog(LOG_ERROR, "BC TEST chat fixture FAIL");
+						win->close();
+						return;
+					}
+					input->setPlainText("blocked-request");
+					send->click();
+				}
+				break;
+			case 8:
+				pass = input->toPlainText() == "blocked-request" && transcript.contains("2 MiB");
+				pass &= QFile::remove(root + "/texts/blocked.txt");
+				input->setPlainText("question");
+				send->click();
+				break;
+			case 9:
+				pass = transcript.count("開始時刻") == 2 && input->toPlainText().isEmpty();
 				timer->stop();
 				blog(LOG_INFO, "BC TEST chat %s", ok && pass ? "PASS" : "FAIL");
 				if (ok && pass)
@@ -205,10 +229,17 @@ static void checkChat(QWidget *win, QWidget *dock, QPlainTextEdit *editor, const
 }
 static void run(obs_frontend_event e, void *)
 {
+	if (e == OBS_FRONTEND_EVENT_RECORDING_STARTED && qEnvironmentVariable("BROADCA_CASE") == "early" &&
+	    !qEnvironmentVariableIsEmpty("BROADCA_TEST") &&
+	    QFile::exists(QCoreApplication::applicationDirPath() + "/../../portable_mode.txt")) {
+		auto win = static_cast<QWidget *>(obs_frontend_get_main_window());
+		auto dock = win->findChild<QWidget *>("BroadcascriptEditor");
+		dock->findChild<QPushButton *>("stop")->click();
+	}
 	if (e == OBS_FRONTEND_EVENT_RECORDING_STARTED && qEnvironmentVariable("BROADCA_CASE") == "delayed" &&
 	    QFile::exists(QCoreApplication::applicationDirPath() + "/../../portable_mode.txt")) {
 		// Simulate a busy UI thread before the first playback timer event.
-		QThread::msleep(450);
+		QThread::msleep(1200);
 		blog(LOG_INFO, "BC TEST delayed recording start");
 	}
 	if (e != OBS_FRONTEND_EVENT_FINISHED_LOADING)
@@ -221,6 +252,51 @@ static void run(obs_frontend_event e, void *)
 		auto dock = win->findChild<QWidget *>("BroadcascriptEditor");
 		if (!dock) {
 			blog(LOG_ERROR, "BC TEST missing dock");
+			return;
+		}
+		auto test = qEnvironmentVariable("BROADCA_CASE");
+		auto text = dock->findChild<QPlainTextEdit *>("mainJS");
+		if (test.startsWith("recover")) {
+			auto dialog = dock->findChild<QDialog *>("conflict");
+			auto file = root + "/main.js";
+			auto disk = readBytes(file);
+			auto ours = text->toPlainText();
+			bool ok = dialog && dialog->isVisible() && disk.endsWith("// external change") &&
+				  ours.endsWith("// local change");
+			if (test == "recover-large")
+				ok &= ours.size() > qsizetype(bc::capacity);
+			if (test == "recover-editor")
+				ok &= ours.contains("// edited again");
+			if (dialog)
+				dialog->findChild<QPushButton *>(test == "recover"          ? "cancel"
+								 : test == "recover-editor" ? "useEditor"
+											    : "useDisk")
+					->click();
+			QTimer::singleShot(50, win, [=] {
+				if (test != "recover") {
+					auto expected = test == "recover-editor" ? ours.toUtf8() : disk;
+					bool pass = ok && readBytes(file) == expected &&
+						    text->toPlainText().toUtf8() == expected;
+					blog(LOG_INFO, "BC TEST recovery %s", pass ? "PASS" : "FAIL");
+					win->close();
+					return;
+				}
+				text->appendPlainText("// edited again\n// local change");
+				QTimer::singleShot(950, win, [=] {
+					auto compared = std::make_shared<bool>(false);
+					QTimer::singleShot(0, win, [compared, dock] {
+						if (auto box = dock->findChild<QDialog *>("conflict")) {
+							*compared = true;
+							box->reject();
+						}
+					});
+					dock->findChild<QPushButton *>("play")->click();
+					dismissError();
+					blog(LOG_INFO, "BC TEST deferred %s",
+					     ok && *compared && readBytes(file) == disk ? "PASS" : "FAIL");
+					win->close();
+				});
+			});
 			return;
 		}
 		if (!QFile::exists(root + "/main.js")) {
@@ -250,7 +326,6 @@ static void run(obs_frontend_event e, void *)
 		}
 		path->setText(root);
 		QMetaObject::invokeMethod(path, "returnPressed");
-		auto text = dock->findChild<QPlainTextEdit *>("mainJS");
 		if (!text ||
 		    text->toPlainText() != QString::fromUtf8(readBytes(root + "/main.js")).replace("\r\n", "\n")) {
 			blog(LOG_ERROR, "BC TEST project open FAIL");
@@ -258,7 +333,83 @@ static void run(obs_frontend_event e, void *)
 			return;
 		}
 		QFile sample(root + "/sample.js");
-		auto test = qEnvironmentVariable("BROADCA_CASE");
+		if (test == "disclosure") {
+			bool first = false, settings = false;
+			auto expected = bc::disclosure();
+			QTimer::singleShot(0, dock, [&] {
+				auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!d)
+					return;
+				for (auto label : d->findChildren<QLabel *>())
+					if (label->text() == expected)
+						first = label->isVisible() &&
+							label->height() >= label->heightForWidth(label->width());
+				d->reject();
+			});
+			dock->findChild<QPushButton *>("setupAI")->click();
+			QTimer::singleShot(0, dock, [&] {
+				auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+				if (!d)
+					return;
+				for (auto b : d->findChildren<QPushButton *>())
+					if (b->text() == "AIへの送信内容について") {
+						QTimer::singleShot(0, d, [&] {
+							if (auto info = qobject_cast<QMessageBox *>(
+								    QApplication::activeModalWidget())) {
+								settings = info->text() == expected;
+								info->accept();
+							}
+						});
+						b->click();
+					}
+				d->reject();
+			});
+			dock->findChild<QPushButton *>("settings")->click();
+			blog(LOG_INFO, "BC TEST disclosure %s first=%d settings=%d",
+			     first && settings ? "PASS" : "FAIL", first, settings);
+			win->close();
+			return;
+		}
+		if (test == "url") {
+			auto rec = dock->findChild<QPushButton *>("record");
+			auto tip = rec->toolTip();
+			QHelpEvent hover(QEvent::ToolTip, QPoint(4, 4), rec->mapToGlobal(QPoint(4, 4)));
+			QApplication::sendEvent(rec, &hover);
+			bool ok = !rec->isEnabled() && tip.contains("URL") && tip.contains("ファイルに出力") &&
+				  QToolTip::text() == tip && dock->findChild<QPushButton *>("play")->isEnabled();
+			rec->click();
+			blog(LOG_INFO, "BC TEST url %s disabled=%d tooltip=%d", ok ? "PASS" : "FAIL", !rec->isEnabled(),
+			     QToolTip::text() == tip);
+			win->close();
+			return;
+		}
+		if (test == "limits") {
+			QDir(root).mkpath("texts");
+			auto path = root + "/texts/unused.md";
+			bc::Inventory inventory;
+			bc::Media media;
+			auto request = [&] {
+				media.list = {};
+				bc::references(media, root);
+				return bc::compose(root, inventory.json(media), "wait(1)", "test", "", "");
+			};
+			bool ok = false;
+			try {
+				QByteArray content(bc::capacity - 1, 'A');
+				bc::saveFile(path, content);
+				auto raw = request();
+				ok = raw.contains(content) && raw.contains("unused.md");
+				bc::saveFile(path, content + 'B');
+				request();
+				ok = false;
+			} catch (const std::exception &e) {
+				auto msg = QString::fromUtf8(e.what());
+				ok &= msg.contains("unused.md") && msg.contains("2 MiB") && msg.contains("未満");
+			}
+			blog(LOG_INFO, "BC TEST limits %s", ok ? "PASS" : "FAIL");
+			win->close();
+			return;
+		}
 		if (test == "offline") {
 			offlineAI(root);
 			win->close();
@@ -283,9 +434,25 @@ static void run(obs_frontend_event e, void *)
 			win->close();
 			return;
 		}
-		if (test == "conflict") {
+		if (test.startsWith("conflict")) {
 			auto file = root + "/main.js";
 			auto external = readBytes(file) + "\n// external change";
+			QString blockedPath;
+			if (test == "conflict-fail") {
+				auto hash = QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex();
+				auto path = obs_module_get_config_path(obs_get_module("broadcascript"), "");
+				blockedPath = QDir(QString::fromUtf8(path)).filePath("draft-" + hash + ".js");
+				bfree(path);
+				if (!QDir().mkdir(blockedPath)) {
+					blog(LOG_ERROR, "BC TEST conflict setup FAIL");
+					win->close();
+					return;
+				}
+			}
+			if (test == "conflict-large")
+				text->setPlainText(
+					QString("//1234567890123456789012345678901234567890123456789012345678901234\n")
+						.repeated(32000));
 			text->appendPlainText("// local change");
 			QSaveFile out(file);
 			if (!out.open(QIODevice::WriteOnly) || out.write(external) != external.size() ||
@@ -308,9 +475,18 @@ static void run(obs_frontend_event e, void *)
 				timer->stop();
 				bool kept = text->toPlainText().endsWith("// local change") &&
 					    readBytes(file) == external;
-				dialog->findChild<QPushButton *>("useDisk")->click();
+				if (test == "conflict-fail") {
+					bool warned = false;
+					for (auto label : dialog->findChildren<QLabel *>())
+						warned |= label->text().contains("退避できません");
+					kept &= QDir().rmdir(blockedPath) && warned;
+				}
+				bool resolve = test == "conflict" || test == "conflict-fail";
+				dialog->findChild<QPushButton *>(resolve ? "useDisk" : "cancel")->click();
 				QTimer::singleShot(1000, win, [=] {
-					bool ok = kept && text->toPlainText().endsWith("// external change") &&
+					bool ok = kept &&
+						  text->toPlainText().endsWith(resolve ? "// external change"
+										       : "// local change") &&
 						  readBytes(file) == external;
 					blog(LOG_INFO, "BC TEST conflict %s", ok ? "PASS" : "FAIL");
 					win->close();
@@ -321,7 +497,7 @@ static void run(obs_frontend_event e, void *)
 		}
 		if (sample.open(QIODevice::ReadOnly))
 			text->setPlainText(QString::fromUtf8(sample.readAll()));
-		if (test == "restore") {
+		if (test == "restore" || test == "layers" || test == "selection") {
 			auto play = dock->findChild<QPushButton *>("play");
 			auto stop = dock->findChild<QPushButton *>("stop");
 			OBSSourceAutoRelease parent = obs_frontend_get_current_scene();
@@ -344,6 +520,92 @@ static void run(obs_frontend_event e, void *)
 			if (key.isEmpty()) {
 				blog(LOG_ERROR, "BC TEST source selection FAIL");
 				win->close();
+				return;
+			}
+			if (test == "layers") {
+				auto order = obs_sceneitem_get_order_position(it);
+				QString handle = "source('" + key + "')";
+				QString caption = "captions('" + key + "');";
+				QString sampleCode = "image('images/card.png').show();say('audio/a.wav','Test');";
+				bool ok = true;
+				for (bool read : {true, false}) {
+					OBSDataAutoRelease cfg = obs_data_create();
+					obs_data_set_bool(cfg, "read_from_file", read);
+					obs_source_update(src, cfg);
+					for (const QString &code :
+					     {handle + ".position(4,5).hide();wait(1)", handle + ".set('abc');wait(1)",
+					      caption + sampleCode}) {
+						text->setPlainText(code);
+						play->click();
+						auto msg = dismissError();
+						bool reject = read && !code.contains(".hide");
+						ok &= stop->isEnabled() != reject &&
+						      (reject ? msg.contains("ファイルからの読み取り") &&
+									msg.contains(code.startsWith("captions")
+											     ? "captions"
+											     : "set")
+							      : msg.isEmpty());
+						stop->click();
+					}
+				}
+				text->setPlainText(caption + sampleCode);
+				play->click();
+				QTimer::singleShot(750, win, [=] {
+					auto image = obs_scene_find_source(sc, "images/card.png");
+					auto matches = [&](const char *value) {
+						OBSDataAutoRelease d =
+							obs_source_get_settings(obs_sceneitem_get_source(ref));
+						return !strcmp(obs_data_get_string(d, "text"), value);
+					};
+					bool visible = image &&
+						       obs_sceneitem_get_order_position(ref) >
+							       obs_sceneitem_get_order_position(image) &&
+						       matches("Test");
+					stop->click();
+					bool restored = matches("original") &&
+							obs_sceneitem_get_order_position(ref) == order;
+					text->setPlainText(sampleCode);
+					play->click();
+					auto cap = obs_scene_find_source(sc, "Broadcascript Captions");
+					image = obs_scene_find_source(sc, "images/card.png");
+					bool standard = cap && image &&
+							obs_sceneitem_get_order_position(cap) >
+								obs_sceneitem_get_order_position(image);
+					stop->click();
+					blog(LOG_INFO,
+					     "BC TEST layers %s operations=%d visible=%d restored=%d standard=%d",
+					     ok && visible && restored && standard ? "PASS" : "FAIL", ok, visible,
+					     restored, standard);
+					obs_sceneitem_remove(ref);
+					win->close();
+				});
+				return;
+			}
+			if (test == "selection") {
+				auto input = dock->findChild<QPlainTextEdit *>("prompt");
+				auto send = dock->findChild<QPushButton *>("send");
+				auto run = [=] {
+					input->setPlainText("edit");
+					send->click();
+				};
+				run();
+				selectSources(dock, Qt::Checked);
+				QTimer::singleShot(1500, win, [=] {
+					auto saved = readBytes(root + "/main.js");
+					bool same = saved.contains("Updated script");
+					text->appendPlainText("// before");
+					run();
+					selectSources(dock, Qt::Unchecked);
+					QTimer::singleShot(1500, win, [=] {
+						auto chat = dock->findChild<QTextBrowser *>("conversation");
+						bool kept = readBytes(root + "/main.js").endsWith("// before") &&
+							    chat->toPlainText().contains("ソースの選択が変わった");
+						blog(LOG_INFO, "BC TEST selection %s same=%d kept=%d",
+						     same && kept ? "PASS" : "FAIL", same, kept);
+						obs_sceneitem_remove(ref);
+						win->close();
+					});
+				});
 				return;
 			}
 			text->setPlainText("const a=source('" + key + "');a.position(120,220);a.set('test');wait(4);");
@@ -390,6 +652,49 @@ static void run(obs_frontend_event e, void *)
 			}
 			return;
 		}
+		if (test == "draft") {
+			auto input = dock->findChild<QPlainTextEdit *>("prompt");
+			auto attempt = [&](QString code, bool offer) {
+				auto before = input->toPlainText();
+				text->setPlainText(code);
+				dock->findChild<QPushButton *>("play")->click();
+				for (auto box : dock->findChildren<QMessageBox *>()) {
+					if (!box->isVisible())
+						continue;
+					for (auto button : box->buttons())
+						if (button->text() == "AIに修正を依頼") {
+							button->click();
+							return offer &&
+							       input->toPlainText().startsWith(
+								       (before.isEmpty() ? QString()
+											 : before + "\n\n") +
+								       "このエラー") &&
+							       dock->findChild<QLabel *>("waiting")->isHidden();
+						}
+					box->close();
+					return !offer && input->toPlainText() == before;
+				}
+				return false;
+			};
+			bool ok = attempt("throw 'test'", true);
+			ok &= attempt("say('audio/absent.wav','error')", false);
+			ok &= attempt("audio('audio/a.wav').volume(2);wait(1)", true);
+			input->setPlainText("編集中");
+			auto examples = dock->findChild<QComboBox *>();
+			input->selectAll();
+			examples->setCurrentIndex(1);
+			examples->textActivated(examples->currentText());
+			ok &= input->toPlainText() == "編集中\n\n" + examples->currentText();
+			input->undo();
+			ok &= input->toPlainText() == "編集中";
+			input->selectAll();
+			ok &= attempt("captionStyle({size:-1});say('audio/a.wav','a')", true);
+			input->undo();
+			ok &= input->toPlainText() == "編集中" && attempt("source('Error').show();wait(2)", false);
+			blog(LOG_INFO, "BC TEST draft %s", ok ? "PASS" : "FAIL");
+			win->close();
+			return;
+		}
 		if (test == "check") {
 			auto verify = dock->findChild<QPushButton *>("play");
 			auto label = dock->findChild<QLabel *>("status");
@@ -415,6 +720,17 @@ static void run(obs_frontend_event e, void *)
 			});
 			return;
 		}
+		if (test == "record" || test == "delayed") {
+			auto elapsed = new QTimer(win);
+			auto status = dock->findChild<QLabel *>("status");
+			QObject::connect(elapsed, &QTimer::timeout, win, [elapsed, status] {
+				if (status->text().startsWith("録画中")) {
+					blog(LOG_INFO, "BC TEST first playback tick observed");
+					elapsed->stop();
+				}
+			});
+			elapsed->start(10);
+		}
 		auto messages = new QTimer(win);
 		QObject::connect(messages, &QTimer::timeout, win, [win, messages, test] {
 			for (auto widget : QApplication::topLevelWidgets()) {
@@ -422,17 +738,35 @@ static void run(obs_frontend_event e, void *)
 				if (!box || !box->isVisible())
 					continue;
 				if (box->windowTitle() == "録画を開始") {
+					blog(LOG_INFO, "BC TEST confirmation %s", box->text().toUtf8().constData());
 					box->button(QMessageBox::Yes)->click();
 					return;
 				}
-				if (box->windowTitle() != "録画完了")
-					continue;
+				if (test == "early") {
+					bool ok = box->windowTitle() != "録画完了" &&
+						  box->text().contains("再生前に録画を停止") &&
+						  box->text().contains("もう一度「録画」");
+					blog(LOG_INFO, "BC TEST early %s", ok ? "PASS" : "FAIL");
+					messages->stop();
+					box->close();
+					QTimer::singleShot(500, win, &QWidget::close);
+					return;
+				}
+				if (box->windowTitle() != "録画完了") {
+					blog(LOG_ERROR, "BC TEST recording FAIL %s", box->text().toUtf8().constData());
+					messages->stop();
+					box->close();
+					QTimer::singleShot(200, win, &QWidget::close);
+					return;
+				}
 				auto last = obs_frontend_get_last_recording();
 				QFileInfo file(QString::fromUtf8(last));
 				bfree(last);
 				auto shown = QDir::fromNativeSeparators(box->text() + "\n" + box->informativeText());
+				blog(LOG_INFO, "BC TEST completion %s", shown.toUtf8().constData());
 				bool ok = file.isFile() && file.size() > 0 && shown.contains(file.fileName()) &&
-					  shown.contains(file.absolutePath());
+					  shown.contains(file.absolutePath()) &&
+					  shown.contains("再生開始から録画停止の通知まで");
 				box->close();
 				if (test != "external") {
 					messages->stop();

@@ -13,11 +13,13 @@ template<typename T, void (*Release)(T **)> struct Resource {
 	T *p = nullptr;
 	~Resource() { Release(&p); }
 };
-inline Samples decode(const QString &path)
+inline Samples decode(const QString &path, const QString &name)
 {
 	Resource<AVFormatContext, avformat_close_input> file;
 	auto fmt = av_find_input_format(path.endsWith(".wav") ? "wav" : "mp3");
-	const QString why = "音声をデコードできません " + path;
+	const QString why =
+		"音声を再生できません。WAVまたはMP3で書き出し直し、プロジェクトのaudioフォルダーで差し替えてください。対象　" +
+		name;
 	require(fmt && avformat_open_input(&file.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(file.p, nullptr) >= 0,
 		why);
@@ -100,12 +102,13 @@ struct Track {
 			if (!i->duration)
 				continue;
 			auto &v = voices[i.key()];
-			v.pcm = decode(i->path);
+			v.pcm = decode(i->path, i.key());
 			m.lengths[i.key()] = v.pcm.size() / (2. * rate);
 		}
 		if (!voices.isEmpty()) {
 			src = obs_source_create_private("broadcascript_track", "Broadcascript Audio", nullptr);
-			require(src.Get() != nullptr, "音声出力を初期化できません");
+			require(src.Get() != nullptr,
+				"音声出力を準備できません。OBSの音声設定を確認し、OBSを再起動してください。");
 		}
 	}
 	void send(double time, const Timeline &tl)
