@@ -372,6 +372,17 @@ struct Player {
 	void step(double now)
 	{
 		QString caption;
+		// Publish image cuts together so the renderer cannot see a half-applied switch.
+		using Cuts = std::vector<std::pair<obs_sceneitem_t *, bool>>;
+		QMap<obs_scene_t *, Cuts> pending;
+		auto flushCuts = [&] {
+			for (auto it = pending.begin(); it != pending.end(); ++it)
+				obs_scene_atomic_update(it.key(), [](void *data, obs_scene_t *) {
+					for (auto [item, show] : *static_cast<Cuts *>(data))
+						obs_sceneitem_set_visible(item, show);
+				}, &it.value());
+			pending.clear();
+		};
 		track.send(now, timeline);
 		for (auto &l : layers)
 			for (auto &it : l.items)
@@ -394,6 +405,7 @@ struct Player {
 			else if (e.ease == "easeOut")
 				p = p * (2 - p);
 			if (e.op == "scene") {
+				flushCuts();
 				auto &s = inv.scenes[e.key];
 				require(!obs_source_removed(s),
 					loc("切り替え先のシーンが削除されました。sceneに現在のシーン名を指定してください。",
@@ -438,6 +450,8 @@ struct Player {
 				setText(src, e.text);
 				continue;
 			}
+			if (e.dt && (e.op == "show" || e.op == "hide"))
+				flushCuts();
 			for (auto &it : l.items) {
 				auto item = it.ref.Get();
 				require(obs_sceneitem_get_scene(item),
@@ -450,7 +464,10 @@ struct Player {
 						     : nullptr;
 					obs_sceneitem_set_transition(item, show, fade);
 					obs_sceneitem_set_transition_duration(item, show, uint32_t(e.dt * 1000));
-					obs_sceneitem_set_visible(item, show);
+					if (!e.dt && l.owned && kind(src) == "image_source")
+						pending[obs_sceneitem_get_scene(item)].emplace_back(item, show);
+					else
+						obs_sceneitem_set_visible(item, show);
 					e.done = true;
 				} else if (e.op == "rotate") {
 					if (initial)
@@ -476,6 +493,7 @@ struct Player {
 				}
 			}
 		}
+		flushCuts();
 		// OBS can render between two events at the same time. Publish only the final caption.
 		bool existing = !captionKey.isEmpty() && layers.contains(captionKey);
 		if (caption != displayed || (existing && displayed.isNull())) {

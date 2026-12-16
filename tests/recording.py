@@ -15,9 +15,20 @@ if mode == "prepare":
     (root / "images").mkdir(parents=True)
     (root / "audio").mkdir()
     run("-f", "lavfi", "-i", "color=red:s=160x160", "-frames:v", "1", root / "images/card.png")
+    for name, color in [("a", "yellow"), ("b", "cyan"), ("half", "blue@0.5")]:
+        run("-f", "lavfi", "-i", f"color={color}:s=80x80,format=rgba", "-frames:v", "1", root / f"images/{name}.png")
     run("-f", "lavfi", "-i", "sine=frequency=880:duration=2", root / "audio/a.wav")
     (root / "main.js").write_text("""
 captionStyle({size:48,color:"#FFFFFF",position:{x:640,y:600}});
+const cuts = ["a","b","half"].map(name => image("images/"+name+".png"));
+for (const tile of cuts) tile.position(1160,0);
+cuts[0].show();
+for (let i=1; i<48; ++i) at(i/24, () => {
+    cuts[(i-1)%2].hide();
+    cuts[i%2].show();
+});
+at(2, () => cuts[1].hide());
+at(2.3, () => cuts[2].show());
 const card=image("images/card.png");
 card.position(100,100);
 card.show();
@@ -28,20 +39,30 @@ wait(.5);
 """, encoding="utf-8")
 elif mode == "verify":
     recording, = root.glob("*.mkv")
-    frames = run("-i", recording, "-vf", "fps=10,scale=128:72", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
+    frames = run("-i", recording, "-vf", "scale=128:72", "-fps_mode", "passthrough", "-pix_fmt", "rgb24", "-f", "rawvideo", "-")
     audio = run("-i", recording, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "u8", "-")
     size = 128 * 72 * 3
     positions = []
     subtitles = []
+    tiles = []
     for offset in range(0, len(frames), size):
         frame = frames[offset:offset + size]
+        pixel = (4*128+120)*3
+        tiles.append(tuple(frame[pixel:pixel+3]))
         red = [x for x in range(128) if frame[(18*128+x)*3] > 160 and frame[(18*128+x)*3+1] < 70]
         if len(red) >= 10:
             positions.append(sum(red)/len(red))
         subtitles.append(sum(v > 100 for v in frame[48*128*3::3]) > 20)
     if not positions or not (positions[0] < 30 and positions[-1] > 90 and any(35 < p < 85 for p in positions)):
         raise SystemExit(f"Missing card motion: {positions}")
-    if sum(subtitles) < 10 or all(subtitles):
+    # Both opaque tiles contain green. Keep every frame between the first and last cuts.
+    visible = [i for i, (_, g, _) in enumerate(tiles) if g > 180]
+    if len(visible) < 50 or visible[-1]-visible[0]+1 != len(visible):
+        raise SystemExit(f"Missing frame during image cuts: {tiles}")
+    tail = tiles[visible[-1]+1:]
+    if sum(max(rgb) < 30 for rgb in tail[:10]) < 5 or sum(max(r,g) < 30 and 85 < b < 215 for r,g,b in tail) < 10:
+        raise SystemExit(f"Expected a blank interval followed by translucent blue: {tail}")
+    if sum(subtitles) < 30 or all(subtitles):
         raise SystemExit(f"Missing caption transition: {subtitles}")
     if sum(abs(v-128) > 5 for v in audio) < 4000:
         raise SystemExit("Missing narration")
