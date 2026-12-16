@@ -249,7 +249,7 @@ wait(1);
 `fadeIn(seconds)` gradually reveals the item.
 
 ```js
-// 1秒かけてShow the image
+// Fade in the image over one second
 image("images/title.png").fadeIn(1);
 wait(3);
 ```
@@ -368,16 +368,18 @@ wait(3);
 
 ## Preview
 
-Turn off Studio Mode, the virtual camera and the replay buffer. If you are recording in OBS while offline, stop recording before clicking Play.
+Turn off Studio Mode, the virtual camera and the replay buffer. When you are not streaming, stop any OBS recording before clicking Play. Starting a recording in OBS during an offline preview stops the script. To capture the performance, click Record in Broadcascript.
 
 By default, the script plays once and returns to the original scene and layout. Set these options independently before playback or recording. The dock remembers them for each project.
 
 - Loop repeats the visuals, audio and captions from the starting layout until you click Stop or Stop recording.
 - Keep screen on finish or stop leaves the currently visible images, video and captions on screen and stops script audio. With Loop enabled, the label changes to Keep screen on stop. Clips and captions that already ended stay off screen.
 
-Click Restore scene and layout to return to the original position, size, rotation and visibility of scripted items, including any you moved by hand. Other placements keep their changes. Restoring the layout removes temporary assets and restores text, volume and media playback. Playback errors trigger automatic restoration. Deleted sources cannot be recovered.
+Click Restore scene and layout to return to the original position, size, rotation and visibility of scripted items, including any you moved by hand. Other placements keep their changes. Restoring the layout removes temporary assets and restores text, volume and media playback. Playback errors trigger automatic restoration. If Broadcascript started a recording, it waits for the recording to stop before restoring the layout. Deleted sources cannot be recovered.
 
-If you leave the closing screen up while live, the layout returns once streaming and recording have both stopped. It also returns before the next playback, recording or project switch. If you close OBS while holding the screen, reopen the same scene collection with Broadcascript enabled to restore the layout.
+Broadcascript restores the layout before it plays or records the next performance. Clicking Start Recording in the OBS Controls dock captures the screen you left up. To record the original scene instead, click Restore scene and layout first.
+
+If you leave the closing screen up while live, the layout returns once streaming and recording have both stopped. Switching projects also restores the layout. If you close OBS while holding the screen, reopen the same scene collection with Broadcascript enabled to restore the layout.
 
 ## Live playback
 
