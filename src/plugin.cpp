@@ -939,8 +939,8 @@ class Dock : public QWidget {
 			QMessageBox dialog(
 				QMessageBox::Question, loc("録画を開始", "Start recording"),
 				details +
-					loc("「録画開始」を押した時点の画像と音声を使います。\n\n",
-					    "Images and audio are loaded when you click Start recording.\n\n") +
+					loc("「録画開始」を押した時点の画像、音声、動画を使います。\n\n",
+					    "Images, audio and videos are loaded when you click Start recording.\n\n") +
 					msg,
 				QMessageBox::Yes | QMessageBox::Cancel, this);
 			dialog.setTextFormat(Qt::PlainText);
@@ -961,6 +961,7 @@ class Dock : public QWidget {
 		}
 		auto p = std::make_unique<Player>();
 		p->compile(root, data, saved);
+		prepareVideos(p->media, root, p->timeline);
 		p->prepare(selected);
 		recordAfterPrepare = record;
 		firstFrame = true;

@@ -76,6 +76,15 @@ struct Media {
 	QMap<QString, Asset> files;
 	QJsonObject lengths;
 	QJsonArray list;
+	QString snapshot(const QString &path, const QString &key)
+	{
+		auto copy = cache.filePath(QString::number(files.size()) + "." + QFileInfo(path).suffix().toLower());
+		require(cache.isValid() && QFile::copy(path, copy),
+			loc("再生用に素材をコピーできません。ファイルの読み取り権限と空き容量を確認してください。対象　",
+			    "Cannot copy this asset for playback. Check read permissions and free space.\n") +
+				key);
+		return copy;
+	}
 	// Resolve only direct children of the two local media directories.
 	void scan(const QString &root, bool freeze)
 	{
@@ -102,14 +111,8 @@ struct Media {
 					    "Linked assets are not supported. Copy the file itself into the folder.\n") +
 						key);
 				QString path = file.absoluteFilePath();
-				if (freeze) {
-					auto copy = cache.filePath(QString::number(files.size()) + "." + ext);
-					require(cache.isValid() && QFile::copy(path, copy),
-						loc("再生用に素材をコピーできません。ファイルの読み取り権限と空き容量を確認してください。対象　",
-						    "Cannot copy this asset for playback. Check read permissions and free space.\n") +
-							key);
-					path = copy;
-				}
+				if (freeze)
+					path = snapshot(path, key);
 				QJsonObject info{{"path", key}};
 				double dt = 0;
 				if (sound) {
@@ -192,6 +195,12 @@ struct Timeline {
 				loc("操作名または引数が無効です。ヘルプの「コマンド一覧」で書き方を確認してください。対象　",
 				    "Invalid command or argument. See Commands in Help.\n") +
 					a.op + " " + a.key);
+			// OBS starts a local video on activation. Avoid a second restart on show().play().
+			if (a.key.startsWith("videos/") && (a.op == "play" || a.op == "stop")) {
+				requireScript(!a.x, loc("動画をループ再生できません。play()で1回再生してください。",
+							"Project videos do not loop. Use play() to play once."));
+				a.op = a.op == "play" ? "show" : "hide";
+			}
 			if (a.op == "say") {
 				require(media.lengths.contains(a.key),
 					loc("字幕に使う音声が見つかりません。「素材」の音声ファイル名とsayのパスを合わせてください。\n対象　",

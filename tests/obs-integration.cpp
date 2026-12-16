@@ -732,6 +732,10 @@ static void run(obs_frontend_event e, void *)
 				return dismissError().contains(match) && verify->isEnabled();
 			};
 			bool ok =
+				reject("source('videos/../clip.mp4').play();wait(1)", "videos") &&
+				reject("source('https://example.invalid/clip.mp4').play();wait(1)",
+				       loc("素材", "Asset")) &&
+				reject("source('videos/clip.mp4').play(true);wait(1)", "play()") &&
 				reject("captionStyle({size:-1});say('audio/a.wav','test')", loc("字幕", "Caption")) &&
 				reject("captions('x');captionStyle({});say('audio/a.wav','test')",
 				       loc("標準字幕", "built-in captions")) &&
@@ -739,11 +743,22 @@ static void run(obs_frontend_event e, void *)
 				reject("image('images/card.png').moveTo(1,2,3);image('images/card.png').position(1,2)",
 				       loc("重複", "overlap")) &&
 				reject("say('audio/not-found.wav','test')", "not-found.wav");
-			text->setPlainText("image('images/card.png').show();wait(3)");
+			const QString clip = "source('videos/clip.mp4').play();";
+			OBSSourceAutoRelease scene = obs_frontend_get_current_scene();
+			auto sc = obs_scene_from_source(scene);
+			ok &= reject(clip + "source('missing').show();wait(1)", "missing") &&
+			      !obs_scene_find_source(sc, "videos/clip.mp4");
+			text->setPlainText(clip + "image('images/card.png').show();wait(3)");
 			dock->findChild<QPushButton *>("play")->click();
 			QTimer::singleShot(400, win, [win, dock, label, ok] {
+				OBSSourceAutoRelease current = obs_frontend_get_current_scene();
+				auto stage = obs_scene_from_source(current);
+				auto item = obs_scene_find_source(stage, "videos/clip.mp4");
+				bool playing = item && obs_source_media_get_state(obs_sceneitem_get_source(item)) ==
+							       OBS_MEDIA_STATE_PLAYING;
 				dock->findChild<QPushButton *>("stop")->click();
-				bool passed = ok && label->text().contains(loc("停止", "Stopped"));
+				bool passed = ok && playing && !obs_scene_find_source(stage, "videos/clip.mp4") &&
+					      label->text().contains(loc("停止", "Stopped"));
 				blog(LOG_INFO, "BC TEST validation and stop %s", passed ? "PASS" : "FAIL");
 				QTimer::singleShot(500, win, &QWidget::close);
 			});
