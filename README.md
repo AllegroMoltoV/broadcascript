@@ -43,7 +43,7 @@ Windows x64 版の OBS Studio 33 以降に対応しています。OBS の表示�
 
 ## 基本操作
 
-![Broadcascriptで紹介動画を録画している様子](.soko-kun/image.gif)
+![Broadcascriptで紹介動画を録画している様子](assets/recording.gif)
 
 最初に、画像を 1 枚動かしてみましょう。API キーは不要です。配信前にスタジオモードを解除し、録画、仮想カメラ、リプレイバッファーを停止します。
 
@@ -193,7 +193,7 @@ Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugi
 
 ### Getting started
 
-![Recording the introduction in OBS with Broadcascript](.soko-kun/image.gif)
+![Recording the introduction in OBS with Broadcascript](assets/recording.gif)
 
 Try moving an image before going live. No API key is required. Turn off Studio Mode and stop recording, the virtual camera and the replay buffer.
 
@@ -303,6 +303,8 @@ ctest --test-dir build_x64 -C Release --output-on-failure
 cmake --install build_x64 --config Release --prefix build_x64/package
 ```
 
-Broadcascript, the original icon and both recorded demonstrations (`assets/piano-bar.gif` and `.soko-kun/image.gif`) are distributed under [GPL-2.0-or-later](LICENSE). Build files are adapted from [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate). The worker includes [QuickJS-NG](https://github.com/quickjs-ng/quickjs) under the MIT license, included in the package. The plugin links to OBS, Qt and FFmpeg supplied with OBS. No paid features, mandatory external subscriptions or restricted media are bundled.
+Broadcascript, the original icon and the creator’s two recorded demonstrations (`assets/piano-bar.gif` and `assets/recording.gif`) are distributed under [GPL-2.0-or-later](LICENSE). The smaller copy of the livestream demo in `.soko-kun/image.gif` uses the same license.
+
+Build files are adapted from [obs-plugintemplate](https://github.com/obsproject/obs-plugintemplate). The worker includes [QuickJS-NG](https://github.com/quickjs-ng/quickjs) under the MIT license, included in the package. The plugin links to OBS, Qt and FFmpeg supplied with OBS. No paid features, mandatory external subscriptions or restricted media are bundled.
 
 [Release notes / 更新履歴](https://github.com/AllegroMoltoV/broadcascript/releases)
