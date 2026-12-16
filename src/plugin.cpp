@@ -88,14 +88,16 @@ class Dock : public QWidget {
 	enum State { Idle, Preparing, Waiting, Playing, Stopping };
 	uint64_t lastFrame = 0;
 	int framesToPrepare = 0;
-	bool recordAfterPrepare = false;
+	bool recordAfterPrepare = false, livePlayback = false;
+	quint64 streamStarts = 0;
 	State state = Idle;
 	bool owned = false, requesting = false, accepted = false, syncing = false;
 	QString root, data, reason, config, keyFile;
 	QByteArray saved;
 	QSet<QString> selected, requestSelection;
 	std::unique_ptr<QSettings> settings;
-	std::unique_ptr<Player> player;
+	std::unique_ptr<Player> player, held;
+	bool normalEnd = false;
 	QElapsedTimer clock;
 	bool firstFrame = false;
 	QTimer tick, poll, autosave, scanLater, answer, draftSave;
@@ -117,6 +119,12 @@ class Dock : public QWidget {
 	QWidget *intro = new QWidget;
 	QLabel *waiting = new QLabel;
 	QPushButton *recordButton = nullptr;
+	QCheckBox *loop = new QCheckBox(loc("ループ再生", "Loop"));
+	QCheckBox *hold = new QCheckBox;
+	QPushButton *restoreNow = nullptr;
+	QLabel *holding = new QLabel;
+	QLabel *live =
+		new QLabel(loc("配信中 · 演出は視聴者にも届きます", "Live · Viewers will see and hear playback"));
 	int dots = 0;
 	QString history, base, requestRoot, pendingRequest;
 	std::future<QJsonObject> result;
@@ -255,9 +263,26 @@ class Dock : public QWidget {
 	{
 		if (!recordButton)
 			return;
+		if (held)
+			holding->setText(obs_frontend_streaming_active() || obs_frontend_recording_active()
+				? loc("画面を維持中です。配信と録画が両方止まると元に戻ります。",
+				      "Holding the screen until streaming and recording have both stopped.")
+				: loc("画面を維持中です。次の再生・録画の前に元に戻ります。",
+				      "Holding the screen until the next playback or recording."));
 		RecordingSettings output;
-		recordButton->setEnabled(output.profile && !output.url && state == Idle && !sending);
-		recordButton->setToolTip(output.url ? RecordingSettings::urlHelp() : QString());
+		bool streaming = obs_frontend_streaming_active();
+		live->setVisible(streaming);
+		recordButton->setEnabled(output.profile && !output.url && state == Idle && !sending && !streaming);
+		QString hint;
+		if (streaming)
+			hint = obs_frontend_recording_active()
+				       ? loc("OBSで録画中です。録画の停止にはOBSの「録画終了」を使ってください。",
+					     "OBS is recording. Use Stop Recording in OBS to end the recording.")
+				       : loc("配信中の録画はOBSで操作します。OBSの「コントロール」で「録画開始」を押してください。",
+					     "While live, use Start Recording in the OBS Controls dock.");
+		else if (output.url)
+			hint = RecordingSettings::urlHelp();
+		recordButton->setToolTip(hint);
 	}
 	void busy(bool b)
 	{
@@ -265,6 +290,8 @@ class Dock : public QWidget {
 			button->setDisabled(b);
 		projects->setEnabled(!b && !sending);
 		stop->setEnabled(b);
+		loop->setEnabled(!b);
+		hold->setEnabled(!b);
 		updateRecordButton();
 		stop->setText(b && recordAfterPrepare ? loc("■ 録画を停止", "■ Stop recording")
 						      : loc("■ 停止", "■ Stop"));
@@ -574,7 +601,10 @@ class Dock : public QWidget {
 		}
 		savePrompt();
 		auto draftText = readPrompt(path);
+		releaseScreen();
 		root = path;
+		loop->setChecked(settings->value(selectionKey() + "/loop", false).toBool());
+		hold->setChecked(settings->value(selectionKey() + "/hold", false).toBool());
 		auto keys = settings->value(selectionKey()).toStringList();
 		selected = QSet<QString>(keys.begin(), keys.end());
 		resetChat();
@@ -858,24 +888,68 @@ class Dock : public QWidget {
 			recording = nullptr;
 		}
 	}
+	static void layoutCallback(obs_data_t *modules, bool saving, void *arg)
+	{
+		auto self = static_cast<Dock *>(arg);
+		if (saving) {
+			obs_data_erase(modules, "broadcascript");
+			if (auto p = self->held ? self->held.get() : self->player.get())
+				p->saveLayout(modules);
+		} else {
+			OBSDataAutoRelease layout = obs_data_get_obj(modules, "broadcascript");
+			if (layout.Get()) {
+				Player::loadLayout(layout);
+				obs_data_erase(modules, "broadcascript");
+			}
+		}
+	}
+	void showHold(bool active)
+	{
+		loop->setVisible(!active);
+		hold->setVisible(!active);
+		holding->setVisible(active);
+		restoreNow->setVisible(active);
+		progress->setVisible(!active);
+	}
+	void releaseScreen()
+	{
+		if (!held)
+			return;
+		held.reset();
+		showHold(false);
+		message(loc("待機中", "Ready"));
+		scanLater.start();
+		obs_frontend_save();
+	}
 	void finish(QString msg, bool failed = false)
 	{
 		tick.stop();
+		if (player && normalEnd && !failed && hold->isChecked() &&
+		    (!recording.Get() || resultCode.load() == OBS_OUTPUT_SUCCESS) &&
+		    (!livePlayback || obs_frontend_streaming_active() || obs_frontend_recording_active())) {
+			player->freeze();
+			held = std::move(player);
+			showHold(true);
+		}
+		normalEnd = false;
 		detach();
 		progress->setValue(0);
 		state = Idle;
 		owned = false;
+		livePlayback = false;
 		player.reset();
+		obs_frontend_save();
 		scanLater.start();
 		busy(false);
 		message(msg);
 		if (failed)
 			error(msg);
 	}
-	void halt(QString msg)
+	void halt(QString msg, bool normal = false)
 	{
 		if (state == Idle || state == Stopping)
 			return;
+		normalEnd = normal && state == Playing && !firstFrame;
 		reason = msg;
 		if (state == Waiting) {
 			message(loc("録画開始の応答を待って中止します",
@@ -889,6 +963,22 @@ class Dock : public QWidget {
 		} else
 			finish(msg);
 	}
+	void checkOutputs(bool record)
+	{
+		require(!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
+			loc("仮想カメラまたはリプレイバッファが動作中です。OBSで停止してからもう一度操作してください。",
+			    "Stop the virtual camera and replay buffer in OBS and try again."));
+		require(!obs_frontend_preview_program_mode_active(),
+			loc("スタジオモードでは再生・録画を開始できません。OBSの「スタジオモード」を押して解除してください。",
+			    "Playback and recording require Studio Mode to be off. Click Studio Mode in OBS to turn it off."));
+		if (obs_frontend_streaming_active())
+			require(!record, loc("配信中の録画はOBSの「コントロール」で操作してください。",
+					     "While live, use the recording controls in OBS."));
+		else
+			require(!obs_frontend_recording_active(),
+				loc("OBSで録画中です。録画を終了してからもう一度操作してください。",
+				    "OBS is already recording. Stop recording in OBS and try again."));
+	}
 	void start(bool record)
 	{
 		RecordingSettings output;
@@ -900,13 +990,10 @@ class Dock : public QWidget {
 		}
 		require(!record || !sending, loc("AIの回答を待っています。回答が届いてから録画してください。",
 						 "Wait for the AI response before recording."));
-		require(state == Idle && !obs_frontend_recording_active() && !obs_frontend_streaming_active() &&
-				!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
-			loc("OBSで他の出力が動作中です。録画・配信・仮想カメラ・リプレイバッファを停止してから、もう一度操作してください。",
-			    "Another OBS output is active. Stop recording, streaming, the virtual camera and the replay buffer, then try again."));
-		require(!obs_frontend_preview_program_mode_active(),
-			loc("スタジオモードでは再生・録画を開始できません。OBSの「スタジオモード」を押して解除してください。",
-			    "Playback and recording require Studio Mode to be off. Click Studio Mode in OBS to turn it off."));
+		if (state != Idle)
+			return;
+		checkOutputs(record);
+		const auto generation = streamStarts;
 		save();
 		if (record && settings->value("confirm", true).toBool()) {
 			auto confirmedVersion = version;
@@ -939,6 +1026,10 @@ class Dock : public QWidget {
 			QMessageBox dialog(
 				QMessageBox::Question, loc("録画を開始", "Start recording"),
 				details +
+					(loop->isChecked()
+						 ? QString(loc("「録画を停止」を押すまで繰り返し録画します。\n",
+							       "Recording repeats until you click Stop recording.\n"))
+						 : QString()) +
 					loc("「録画開始」を押した時点の画像、音声、動画を使います。\n\n",
 					    "Images, audio and videos are loaded when you click Start recording.\n\n") +
 					msg,
@@ -955,23 +1046,28 @@ class Dock : public QWidget {
 			require(!sending && confirmedVersion == version,
 				loc("スクリプトが更新されました。録画をやり直してください。",
 				    "The script changed. Please start recording again."));
-			require(!obs_frontend_recording_active() && !obs_frontend_streaming_active(),
-				loc("別の出力が始まったため録画を中止しました。OBSで出力を終了してから録画をやり直してください。",
-				    "Recording canceled because another output started. Stop the other output in OBS and retry."));
 		}
+		require(generation == streamStarts,
+			loc("操作中に配信が始まりました。配信画面を確認し、演出を流すときに「再生」を押してください。",
+			    "Streaming started. Check your live output and click Play when ready."));
+		checkOutputs(record);
+		releaseScreen();
 		auto p = std::make_unique<Player>();
 		p->compile(root, data, saved);
 		prepareVideos(p->media, root, p->timeline);
 		p->prepare(selected);
+		if (loop->isChecked())
+			p->period = std::max<int64_t>(1, llround(p->timeline.end * rate));
+		livePlayback = !record && obs_frontend_streaming_active();
 		recordAfterPrepare = record;
 		firstFrame = true;
 		player = std::move(p);
 		reason.clear();
+		state = Preparing;
 		busy(true);
-		if (!record && player->track.src.Get())
+		if (!record && !livePlayback && player->track.src.Get())
 			obs_source_set_monitoring_enabled(player->track.src, true);
 		// Wait for the first source update and the following rendered frame.
-		state = Preparing;
 		lastFrame = obs_get_video_frame_time();
 		framesToPrepare = 2;
 		clock.start();
@@ -980,10 +1076,7 @@ class Dock : public QWidget {
 	}
 	void prepared()
 	{
-		require(!obs_frontend_recording_active() && !obs_frontend_streaming_active() &&
-				!obs_frontend_virtualcam_active() && !obs_frontend_replay_buffer_active(),
-			loc("他の出力が始まったため準備を中止しました。OBSで出力を終了してからもう一度操作してください。",
-			    "Another output started. Stop it in OBS and try again."));
+		checkOutputs(recordAfterPrepare);
 		if (recordAfterPrepare)
 			require(!RecordingSettings{}.url, RecordingSettings::urlHelp());
 		clock.restart();
@@ -1039,9 +1132,9 @@ class Dock : public QWidget {
 			clock.restart();
 			t = 0;
 		}
-		player->step(t);
-		if (t >= player->timeline.end + 0.10) {
-			halt(loc("完了", "Finished"));
+		t = player->step(t);
+		if (!player->period && t >= player->timeline.end + 0.10) {
+			halt(loc("完了", "Finished"), true);
 			return;
 		}
 		progress->setValue(int(std::min(1000., t * 1000 / player->timeline.end)));
@@ -1075,10 +1168,35 @@ class Dock : public QWidget {
 					}
 				}
 			}
+			self->releaseScreen();
+			self->normalEnd = false;
 			if (self->state != Idle)
 				self->finish(loc("終了", "Ended"));
 			return;
 		}
+		if (e == OBS_FRONTEND_EVENT_STREAMING_STARTING) {
+			++self->streamStarts;
+			if (self->state == Preparing && self->recordAfterPrepare)
+				self->finish(
+					loc("配信開始のため録画を中止しました。録画にはOBSの「録画開始」を使ってください。",
+					    "Streaming started. Use Start Recording in OBS."),
+					true);
+			if (self->player && !self->recordAfterPrepare) {
+				self->livePlayback = true;
+				if (self->player->track.src.Get())
+					obs_source_set_monitoring_enabled(self->player->track.src, false);
+			}
+		}
+		if (e == OBS_FRONTEND_EVENT_STREAMING_STARTED || e == OBS_FRONTEND_EVENT_STREAMING_STOPPED ||
+		    e == OBS_FRONTEND_EVENT_RECORDING_STARTED || e == OBS_FRONTEND_EVENT_RECORDING_STOPPED)
+			self->updateRecordButton();
+		if (self->held && (e == OBS_FRONTEND_EVENT_STREAMING_STOPPED ||
+				   e == OBS_FRONTEND_EVENT_RECORDING_STOPPED) &&
+		    !obs_frontend_streaming_active() && !obs_frontend_recording_active())
+			self->releaseScreen();
+		// A live performance never owns OBS's manual or automatic recording.
+		if (self->livePlayback)
+			return;
 		if (e == OBS_FRONTEND_EVENT_RECORDING_STARTING) {
 			if (self->state == Waiting) {
 				if (self->requesting)
@@ -1102,6 +1220,8 @@ class Dock : public QWidget {
 			if (!self->reason.isEmpty())
 				self->halt(self->reason);
 		} else if (e == OBS_FRONTEND_EVENT_RECORDING_STOPPING && self->owned) {
+			if (self->state == Playing && !self->firstFrame)
+				self->normalEnd = true;
 			self->owned = false;
 			self->state = Stopping;
 		} else if (e == OBS_FRONTEND_EVENT_RECORDING_STOPPED && self->state != Idle) {
@@ -1179,6 +1299,7 @@ class Dock : public QWidget {
 				save();
 				savePrompt();
 				settings->remove("last");
+				releaseScreen();
 				root.clear();
 				loadText({});
 				resetChat();
@@ -1337,10 +1458,40 @@ class Dock : public QWidget {
 		progress->setTextVisible(false);
 		progress->setMaximumHeight(5);
 		col->addWidget(progress);
+		live->setObjectName("live");
+		live->setWordWrap(true);
+		col->addWidget(live);
+		loop->setObjectName("loop");
+		hold->setObjectName("hold");
+		auto updateHoldText = [this](bool repeat) {
+			hold->setText(repeat ? loc("停止時の画面を維持する", "Keep screen on stop")
+					     : loc("再生終了・停止時の画面を維持する", "Keep screen on finish or stop"));
+		};
+		updateHoldText(false);
+		connect(loop, &QCheckBox::toggled, this, updateHoldText);
+		loop->setToolTip(loc("再生も録画も「停止」を押すまで繰り返します。",
+				     "Play and Record repeat the script until you click Stop."));
+		hold->setToolTip(loc("演出の音を止め、表示中の画面を残します。「元のシーンと配置に戻す」でいつでも戻せます。",
+				     "Stop the script audio and keep what's visible. Click Restore scene and layout to return."));
+		for (auto option : {loop, hold}) {
+			col->addWidget(option);
+			connect(option, &QCheckBox::clicked, this, [this, option](bool checked) {
+				settings->setValue(selectionKey() + "/" + option->objectName(), checked);
+			});
+		}
+		holding->setWordWrap(true);
+		col->addWidget(holding);
+		restoreNow = button(col, loc("↶ 元のシーンと配置に戻す", "↶ Restore scene and layout"),
+				    "restoreNow", [this] { releaseScreen(); });
+		restoreNow->setProperty("class", "button-primary");
+		restoreNow->setMinimumHeight(40);
+		restoreNow->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		showHold(false);
 		row = new QHBoxLayout;
 		col->addLayout(row);
 		actions << button(row, loc("▶ 再生", "▶ Play"), "play", [this] { guard([this] { start(false); }); });
-		stop = button(row, loc("■ 停止", "■ Stop"), "stop", [this] { halt(loc("停止しました", "Stopped")); });
+		stop = button(row, loc("■ 停止", "■ Stop"), "stop",
+			      [this] { halt(loc("停止しました", "Stopped"), true); });
 		recordButton =
 			button(row, loc("● 録画", "● Record"), "record", [this] { guard([this] { start(true); }); });
 		busy(false);
@@ -1433,12 +1584,14 @@ public:
 				message(QString::fromUtf8(e.what()));
 			}
 		});
+		obs_frontend_add_save_callback(layoutCallback, this);
 		obs_frontend_add_event_callback(eventCallback, this);
 	}
 	~Dock()
 	{
 		detach();
 		obs_frontend_remove_event_callback(eventCallback, this);
+		obs_frontend_remove_save_callback(layoutCallback, this);
 	}
 };
 } // namespace bc

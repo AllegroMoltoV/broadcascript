@@ -1,5 +1,6 @@
 #pragma once
 #include <obs.hpp>
+#include <QScopeGuard>
 #include <obs-frontend-api.h>
 #include "audio.hpp"
 #include "captions.hpp"
@@ -12,6 +13,13 @@ inline QString nameOf(obs_source_t *s)
 inline QString kind(obs_source_t *s)
 {
 	return QString::fromUtf8(obs_source_get_unversioned_id(s));
+}
+inline QString itemKey(obs_scene_t *scene, obs_sceneitem_t *item)
+{
+	return QString("%1:%2:%3")
+		.arg(obs_source_get_uuid(obs_scene_get_source(scene)))
+		.arg(obs_sceneitem_get_id(item))
+		.arg(obs_source_get_uuid(obs_sceneitem_get_source(item)));
 }
 struct Inventory {
 	QMap<QString, OBSSource> scenes;
@@ -52,10 +60,7 @@ struct Inventory {
 					auto &inv = *static_cast<Inventory *>(ptr);
 					auto source = obs_sceneitem_get_source(item);
 					auto parent = obs_scene_get_source(scene);
-					auto key = QString("%1:%2:%3")
-							   .arg(obs_source_get_uuid(parent))
-							   .arg(obs_sceneitem_get_id(item))
-							   .arg(obs_source_get_uuid(source));
+					auto key = itemKey(scene, item);
 					inv.items[key] = item;
 					obs_transform_info tr{};
 					obs_sceneitem_get_info2(item, &tr);
@@ -97,6 +102,13 @@ struct Item {
 			ms[i] = obs_sceneitem_get_transition_duration(it, i != 0);
 		}
 	}
+	void restoreTransitions()
+	{
+		for (int i = 0; i < 2; i++) {
+			obs_sceneitem_set_transition(ref, i != 0, transition[i]);
+			obs_sceneitem_set_transition_duration(ref, i != 0, ms[i]);
+		}
+	}
 	void restore()
 	{
 		if (!obs_sceneitem_get_scene(ref))
@@ -105,11 +117,8 @@ struct Item {
 			obs_sceneitem_remove(ref);
 			return;
 		}
+		restoreTransitions();
 		obs_sceneitem_set_info2(ref, &before);
-		for (int i = 0; i < 2; i++) {
-			obs_sceneitem_set_transition(ref, i != 0, transition[i]);
-			obs_sceneitem_set_transition_duration(ref, i != 0, ms[i]);
-		}
 		obs_sceneitem_set_visible(ref, visible);
 	}
 };
@@ -121,7 +130,7 @@ struct Layer {
 	float volume = 1;
 	obs_media_state oldState{};
 	int64_t position = 0;
-	void restore()
+	void restoreSource()
 	{
 		if (!source)
 			return;
@@ -138,8 +147,6 @@ struct Layer {
 			obs_source_set_volume(source, volume);
 		if (changedText && !owned)
 			setText(source, text);
-		for (auto &it : items)
-			it.restore();
 	}
 	void remember()
 	{
@@ -171,6 +178,7 @@ struct Player {
 	QMap<QString, Layer> layers;
 	QStringList scenes;
 	bool switched = false;
+	int64_t period = 0, pass = 0;
 	QString captionKey;
 	QString displayed;
 	std::unique_ptr<CaptionStyle> style;
@@ -185,13 +193,27 @@ struct Player {
 		l.source = s;
 		l.owned = true;
 		for (auto &name : scenes) {
-			auto it = obs_scene_add(obs_scene_from_source(inv.scenes[name]), s);
+			// A source added during a stream must not appear before its first cue.
+			struct Placement {
+				obs_source_t *src;
+				bool visible;
+				obs_sceneitem_t *item;
+			} placement{s, audio, nullptr};
+			obs_scene_atomic_update(
+				obs_scene_from_source(inv.scenes[name]),
+				[](void *arg, obs_scene_t *scene) {
+					auto &p = *static_cast<Placement *>(arg);
+					p.item = obs_scene_add(scene, p.src);
+					if (p.item)
+						obs_sceneitem_set_visible(p.item, p.visible);
+				},
+				&placement);
+			auto it = placement.item;
 			require(it,
 				loc("素材を配置できません。OBSで対象のシーンを開き直してから再生してください。対象　",
 				    "Could not add this asset. Reopen the scene in OBS and click Play.\n") +
 					key);
 			l.items.emplace_back(it, true);
-			obs_sceneitem_set_visible(it, audio);
 		}
 		return l;
 	}
@@ -366,19 +388,103 @@ struct Player {
 			}
 		}
 	}
+	void freeze()
+	{
+		for (auto &l : layers) {
+			if (l.played && obs_source_media_get_state(l.source) == OBS_MEDIA_STATE_PLAYING)
+				obs_source_media_play_pause(l.source, true);
+			for (auto &item : l.items)
+				if (!item.owned && obs_sceneitem_get_scene(item.ref))
+					item.restoreTransitions();
+		}
+		if (switched)
+			obs_frontend_set_transition_duration(duration);
+	}
+
+	// OBS saves the scene collection before SCRIPTING_SHUTDOWN. Keep the originals
+	// in that same save so a later load restores only matching scene items.
+	void saveLayout(obs_data_t *modules)
+	{
+		OBSDataAutoRelease layout = obs_data_create();
+		if (switched)
+			obs_data_set_string(layout, "scene", obs_source_get_uuid(original));
+		for (auto &l : layers) {
+			if (l.owned)
+				continue;
+			for (auto &item : l.items) {
+				auto scene = obs_sceneitem_get_scene(item.ref);
+				if (!scene)
+					continue;
+				auto &t = item.before;
+				OBSDataAutoRelease saved = obs_data_create();
+				obs_data_set_double(saved, "x", t.pos.x);
+				obs_data_set_double(saved, "y", t.pos.y);
+				obs_data_set_double(saved, "sx", t.scale.x);
+				obs_data_set_double(saved, "sy", t.scale.y);
+				obs_data_set_double(saved, "rotation", t.rot);
+				obs_data_set_bool(saved, "visible", item.visible);
+				if (l.changedText)
+					obs_data_set_string(saved, "text", l.text.toUtf8());
+				if (l.volumeChanged)
+					obs_data_set_double(saved, "volume", l.volume);
+				obs_data_set_obj(layout, itemKey(scene, item.ref).toUtf8(), saved);
+			}
+		}
+		obs_data_set_obj(modules, "broadcascript", layout);
+	}
+	static void loadLayout(obs_data_t *layout)
+	{
+		Inventory inv;
+		for (auto it = inv.items.cbegin(); it != inv.items.cend(); ++it) {
+			OBSDataAutoRelease saved = obs_data_get_obj(layout, it.key().toUtf8());
+			if (!saved.Get())
+				continue;
+			auto item = it.value().Get();
+			obs_transform_info t{};
+			obs_sceneitem_get_info2(item, &t);
+			t.pos.x = float(obs_data_get_double(saved, "x"));
+			t.pos.y = float(obs_data_get_double(saved, "y"));
+			t.scale.x = float(obs_data_get_double(saved, "sx"));
+			t.scale.y = float(obs_data_get_double(saved, "sy"));
+			t.rot = float(obs_data_get_double(saved, "rotation"));
+			obs_sceneitem_set_info2(item, &t);
+			obs_sceneitem_set_visible(item, obs_data_get_bool(saved, "visible"));
+			auto src = obs_sceneitem_get_source(item);
+			if (obs_data_has_user_value(saved, "text") && kind(src) == "text_gdiplus")
+				setText(src, QString::fromUtf8(obs_data_get_string(saved, "text")));
+			if (obs_data_has_user_value(saved, "volume"))
+				obs_source_set_volume(src, float(obs_data_get_double(saved, "volume")));
+		}
+		auto uuid = obs_data_get_string(layout, "scene");
+		for (auto &scene : inv.scenes)
+			if (strcmp(obs_source_get_uuid(scene), uuid) == 0)
+				obs_frontend_set_current_scene(scene);
+	}
 	~Player()
 	{
-		bool video = false;
+		// A source can outlive its scene items. The destroy signal fires just before
+		// FFmpeg closes the file, so enqueue cleanup behind that destruction task.
+		using Cache = std::shared_ptr<QTemporaryDir>;
+		Cache cache;
 		for (auto &l : layers) {
-			video |= l.owned && l.source && kind(l.source) == "ffmpeg_source";
-			l.restore();
-		}
-		if (video) {
-			// OBS closes the media file on its destruction thread. Queue cleanup behind it.
-			layers.clear();
-			obs_queue_task(
-				OBS_TASK_DESTROY, [](void *dir) { delete static_cast<QTemporaryDir *>(dir); },
-				new QTemporaryDir(std::move(media.cache)), false);
+			if (l.owned && l.source && kind(l.source) == "ffmpeg_source") {
+				if (!cache)
+					cache = std::make_shared<QTemporaryDir>(std::move(media.cache));
+				signal_handler_connect(
+					obs_source_get_signal_handler(l.source), "destroy",
+					[](void *arg, calldata_t *) {
+						// Posting directly from the destroy thread would execute inline.
+						obs_queue_task(
+							OBS_TASK_UI,
+							[](void *p) {
+								obs_queue_task(OBS_TASK_DESTROY, [](void *v) { delete static_cast<Cache *>(v); }, p, false);
+							}, arg, false);
+					},
+					new Cache(cache));
+			}
+			l.restoreSource();
+			for (auto &it : l.items)
+				it.restore();
 		}
 		if (switched) {
 			obs_frontend_set_transition_duration(duration);
@@ -386,8 +492,11 @@ struct Player {
 				obs_frontend_set_current_scene(original);
 		}
 	}
-	void step(double now)
+	double step(double elapsed)
 	{
+		const int64_t sample = llround(elapsed * rate);
+		const bool rewind = period && sample / period != pass;
+		const double now = period ? double(sample % period) / rate : elapsed;
 		QString caption;
 		// Publish image cuts together so the renderer cannot see a half-applied switch.
 		using Cuts = std::vector<std::pair<obs_sceneitem_t *, bool>>;
@@ -403,12 +512,50 @@ struct Player {
 					&it.value());
 			pending.clear();
 		};
-		track.send(now, timeline);
+		track.send(elapsed, timeline, period);
 		for (auto &l : layers)
 			for (auto &it : l.items)
 				require(obs_sceneitem_get_scene(it.ref) && !obs_source_removed(l.source),
 					loc("再生対象が削除されました。「素材」でソースを選び直し、スクリプトの識別キーを更新してください。",
 					    "The source was removed. Select it again in Assets and update its key in the script."));
+		// Keep the previous transforms on screen until the new pass's first cues are applied.
+		std::vector<obs_sceneitem_t *> deferred;
+		auto commit = qScopeGuard([&] {
+			for (auto item : deferred)
+				obs_sceneitem_defer_update_end(item);
+		});
+		if (rewind) {
+			pass = sample / period;
+			bool startsWithScene = false;
+			for (auto &e : timeline.events) {
+				e.done = e.started = false;
+				startsWithScene |= e.op == "scene" && e.t <= now;
+			}
+			for (auto layer = layers.begin(); layer != layers.end(); ++layer) {
+				// Captions and the continuous audio track manage their own state across passes.
+				if (layer.key() == "::audio" || layer.key() == captionKey)
+					continue;
+				auto &l = layer.value();
+				if (!l.owned)
+					l.restoreSource();
+				else if (l.volumeChanged)
+					obs_source_set_volume(l.source, l.volume);
+				for (auto &it : l.items) {
+					deferred.push_back(it.ref.Get());
+					obs_sceneitem_defer_update_begin(it.ref);
+					obs_sceneitem_set_info2(it.ref, &it.before);
+					obs_sceneitem_set_transition(it.ref, it.visible, nullptr);
+					pending[obs_sceneitem_get_scene(it.ref)].emplace_back(it.ref.Get(), it.visible);
+				}
+			}
+			if (switched && !startsWithScene) {
+				require(!obs_source_removed(original),
+					loc("開始時のシーンが削除されました。シーンを選び直して再生してください。",
+					    "The initial scene was removed. Select another scene and click Play."));
+				obs_frontend_set_transition_duration(duration);
+				obs_frontend_set_current_scene(original);
+			}
+		}
 		for (auto &e : timeline.events) {
 			if (e.done)
 				continue;
@@ -470,6 +617,10 @@ struct Player {
 				setText(src, e.text);
 				continue;
 			}
+			// Hiding and showing in the same audio block can leave the media active.
+			if (rewind && l.owned && e.op == "show" && kind(src) == "ffmpeg_source" &&
+			    obs_source_active(src))
+				obs_source_media_restart(src);
 			if (e.dt && (e.op == "show" || e.op == "hide"))
 				flushCuts();
 			for (auto &it : l.items) {
@@ -484,7 +635,7 @@ struct Player {
 						     : nullptr;
 					obs_sceneitem_set_transition(item, show, fade);
 					obs_sceneitem_set_transition_duration(item, show, uint32_t(e.dt * 1000));
-					if (!e.dt && l.owned && kind(src) == "image_source")
+					if (!e.dt && (rewind || (l.owned && kind(src) == "image_source")))
 						pending[obs_sceneitem_get_scene(item)].emplace_back(item, show);
 					else
 						obs_sceneitem_set_visible(item, show);
@@ -526,6 +677,7 @@ struct Player {
 			}
 			displayed = caption.isEmpty() ? QStringLiteral("") : caption;
 		}
+		return now;
 	}
 };
 } // namespace bc

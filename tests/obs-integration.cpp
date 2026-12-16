@@ -522,7 +522,7 @@ static void run(obs_frontend_event e, void *)
 		}
 		if (sample.open(QIODevice::ReadOnly))
 			text->setPlainText(QString::fromUtf8(sample.readAll()));
-		if (test == "restore" || test == "layers" || test == "selection") {
+		if (test == "restore" || test == "layers" || test == "selection" || test == "loop") {
 			auto play = dock->findChild<QPushButton *>("play");
 			auto stop = dock->findChild<QPushButton *>("stop");
 			OBSSourceAutoRelease parent = obs_frontend_get_current_scene();
@@ -545,6 +545,67 @@ static void run(obs_frontend_event e, void *)
 			if (key.isEmpty()) {
 				blog(LOG_ERROR, "BC TEST source selection FAIL");
 				win->close();
+				return;
+			}
+			if (test == "loop") {
+				auto loop = dock->findChild<QCheckBox *>("loop");
+				auto hold = dock->findChild<QCheckBox *>("hold");
+				auto undo = dock->findChild<QPushButton *>("restoreNow");
+				bool defaults = loop && hold && undo && !loop->isChecked() && !hold->isChecked() &&
+						undo->isHidden();
+				if (!defaults) {
+					blog(LOG_ERROR, "BC TEST loop defaults FAIL");
+					win->close();
+					return;
+				}
+				loop->click();
+				text->setPlainText("const a=source('" + key +
+						   "');a.moveTo(525,40,.6);image('images/card.png').show();wait(.7);");
+				play->click();
+				auto sample = new QTimer(win);
+				QObject::connect(
+					sample, &QTimer::timeout, win,
+					[=, last = 25.f, wraps = 0, ticks = 0]() mutable {
+						vec2 p{};
+						obs_sceneitem_get_pos(ref, &p);
+						if (last > 425 && p.x < 125)
+							++wraps;
+						last = p.x;
+						if (++ticks < 100 && wraps < 2)
+							return;
+						sample->stop();
+						bool ok = wraps == 2 && stop->isEnabled() && !loop->isEnabled() && !hold->isEnabled();
+						stop->click();
+						obs_sceneitem_get_pos(ref, &p);
+						ok &= std::abs(p.x - 25) < .5 &&
+						      !obs_scene_find_source(sc, "images/card.png");
+						loop->click();
+						hold->click();
+						text->setPlainText("source('" + key +
+								   "').position(290,10).set('end').hide();image('images/card.png').show();wait(.3);");
+						play->click();
+						QTimer::singleShot(950, win, [=] {
+							vec2 after{};
+							obs_sceneitem_get_pos(ref, &after);
+							bool kept = !stop->isEnabled() && !obs_sceneitem_visible(ref) &&
+								    std::abs(after.x - 290) < .5 && play->isEnabled() &&
+								    !undo->isHidden() && undo->isEnabled() &&
+								    obs_scene_find_source(sc, "images/card.png");
+							undo->click();
+							obs_sceneitem_get_pos(ref, &after);
+							OBSDataAutoRelease d =
+								obs_source_get_settings(obs_sceneitem_get_source(ref));
+							bool restored = undo->isHidden() && obs_sceneitem_visible(ref) &&
+									std::abs(after.x - 25) < .5 && std::abs(after.y - 40) < .5 &&
+									!obs_scene_find_source(sc, "images/card.png") &&
+									!strcmp(obs_data_get_string(d, "text"), "original");
+							blog(LOG_INFO, "BC TEST loop %s", ok && kept && restored ? "PASS" : "FAIL");
+							hold->click();
+							obs_sceneitem_remove(ref);
+							win->close();
+						});
+					});
+				sample->start(30);
 				return;
 			}
 			if (test == "layers") {
@@ -750,17 +811,26 @@ static void run(obs_frontend_event e, void *)
 			      !obs_scene_find_source(sc, "videos/clip.mp4");
 			text->setPlainText(clip + "image('images/card.png').show();wait(3)");
 			dock->findChild<QPushButton *>("play")->click();
-			QTimer::singleShot(400, win, [win, dock, label, ok] {
+			QTimer::singleShot(400, win, [win, dock, label, ok, root] {
 				OBSSourceAutoRelease current = obs_frontend_get_current_scene();
 				auto stage = obs_scene_from_source(current);
 				auto item = obs_scene_find_source(stage, "videos/clip.mp4");
-				bool playing = item && obs_source_media_get_state(obs_sceneitem_get_source(item)) ==
-							       OBS_MEDIA_STATE_PLAYING;
+				OBSSource video(item ? obs_sceneitem_get_source(item) : nullptr);
+				bool playing = video && obs_source_media_get_state(video) == OBS_MEDIA_STATE_PLAYING;
+				OBSDataAutoRelease cfg = video ? obs_source_get_settings(video) : nullptr;
+				auto path = cfg.Get() ? QString::fromUtf8(obs_data_get_string(cfg, "local_file")) : QString();
+				auto original = root + "/videos/clip.mp4";
+				bool copied = QFileInfo(path).isFile() && QFileInfo(path) != QFileInfo(original);
 				dock->findChild<QPushButton *>("stop")->click();
-				bool passed = ok && playing && !obs_scene_find_source(stage, "videos/clip.mp4") &&
+				bool passed = ok && playing && copied && !obs_scene_find_source(stage, "videos/clip.mp4") &&
 					      label->text().contains(loc("停止", "Stopped"));
-				blog(LOG_INFO, "BC TEST validation and stop %s", passed ? "PASS" : "FAIL");
-				QTimer::singleShot(500, win, &QWidget::close);
+				// OBS can retain the media source after its last scene item disappears.
+				QTimer::singleShot(100, win, [video] {});
+				QTimer::singleShot(500, win, [win, path, original, passed] {
+					bool clean = !QFileInfo::exists(path) && QFileInfo(original).isFile();
+					blog(LOG_INFO, "BC TEST validation and stop %s", passed && clean ? "PASS" : "FAIL");
+					win->close();
+				});
 			});
 			return;
 		}
@@ -858,7 +928,7 @@ static void run(obs_frontend_event e, void *)
 					case 2:
 						if (obs_frontend_recording_active()) {
 							rec->click();
-							ok = dismissError().contains(loc("他の出力", "Another output"));
+							ok = dismissError().contains(loc("OBSで録画中", "OBS is already recording"));
 							state++;
 							ticks = 0;
 						}
