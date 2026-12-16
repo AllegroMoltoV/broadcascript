@@ -101,11 +101,13 @@ wait(2);
 
 `say()` は音声ファイルを再生し、その間だけ指定した字幕を表示します。字幕から音声を生成する機能はありません。BGMや効果音を字幕なしで流すには、`audio("audio/music.wav").play()` のように書きます。
 
-### プレビューと録画
+### 配信中の演出と録画
 
-「再生」で画面の切り替わりと音量を確認してください。
+配信前に「再生」で画面の切り替わりと音量を確認してください。配信中に「再生」を押すと、視聴者にも映像と音声が届きます。例えば、終わりの挨拶に合わせてロゴを動かすには「ループ再生」をオンにし、挨拶が済んだら「停止」を押します。配信中の録画は OBS 本体で操作します。
 
-録画前にスタジオモードを解除し、ほかの出力を停止します。マイクやデスクトップ音声が混ざらないように録音トラックを確認してください。「録画」を押し、OBS の録画設定に基づく保存先と形式を確認します。「録画開始」を押すとスクリプトの先頭から収録し、最後の演出が終わると録画が止まります。
+普段は演出が終わると元のシーンと配置に戻ります。配信の最後にエンディング画面を残すには、「再生終了・停止時の画面を維持する」をオンにしてください。「元のシーンと配置に戻す」でいつでも戻せます。戻し忘れても、配信と録画が両方止まると自動で戻ります。
+
+動画を 1 回分だけ収録するには、「ループ再生」とスタジオモードをオフにし、ほかの出力を停止します。マイクやデスクトップ音声が混ざらないように録音トラックを確認してください。「録画」を押し、OBS の録画設定に基づく保存先と形式を確認します。「録画開始」を押すとスクリプトの先頭から収録し、最後の演出が終わると録画が止まります。
 
 共有ソースの音量やテキストを変更すると、ほかのシーンにも反映されます。制作専用のシーンコレクションを使ってください。
 
@@ -151,7 +153,7 @@ Close OBS. Extract the Windows release ZIP under `%ProgramData%\obs-studio\plugi
 1. Create a project or open an existing folder containing `main.js`, `images` and `audio`.
 2. In Assets, drop PNG/JPEG images, WAV/MP3 audio and MP4 videos into the file list. To play the first three seconds of a project MP4, use `source("videos/clip.mp4").play(); wait(3);`. For existing scene items, click Choose from OBS, select the items and click Apply selection. Project text and video stills are available as AI references.
 3. Edit `main.js` in the Script tab or [edit the file outside OBS](#edit-project-files-outside-obs). For optional AI Chat, configure a key in Settings. Press Ctrl+Enter to send. AI edits are saved automatically unless the script changed during the request.
-4. Click Play to preview the result. Check the recording tracks, then click Record. Confirm the folder and format and click Start recording. Use the question mark button for [offline help](docs/help.en.md).
+4. Click Play to preview the result before going live. Check the recording tracks, then click Record. Confirm the folder and format and click Start recording. Use the question mark button for [offline help](docs/help.en.md).
 
 ### Edit project files outside OBS
 
@@ -187,9 +189,15 @@ say("audio/002.mp3", "Here is today's project.", { delay: 0.1 });
 
 See the [scripting reference](skills/broadcascript/SKILL.md). The dock evaluates the script before playback. Animations and `play()` leave the timeline cursor in place. Each `say()` advances it by the clip length. Playback runs until the last finite action ends. Looping music does not extend the timeline.
 
+### Live playback
+
+When you click Play while live, viewers see and hear the performance. Enable Loop to animate your logo throughout your closing remarks, then click Stop. OBS keeps streaming and recording. Use the OBS Controls dock to manage recordings while live.
+
+By default, the original scene and layout return when the script stops. To leave your closing screen visible, enable Keep screen on finish or stop. Click Restore scene and layout to return at any time. If you leave it up while live, Broadcascript restores the layout once streaming and recording have both stopped.
+
 ### Recording and data
 
-Use a dedicated scene collection with Studio Mode off and other outputs stopped. Check recording tracks, microphone, desktop audio and monitoring before recording. OBS may capture other active sources. The dock uses the current canvas, transition and recording profile. It temporarily adds media and can change existing scene items, including shared text. Do not edit those items during playback. An interrupted process cannot guarantee restoration. Real-time recording can drop frames.
+To record one pass with Broadcascript, turn off Loop and Studio Mode and stop other outputs. Use a dedicated scene collection. Check recording tracks, microphone, desktop audio and monitoring before recording. OBS may capture other active sources. The dock uses the current canvas, transition and recording profile. It temporarily adds media and can change existing scene items, including shared text. Do not edit those items during playback. An interrupted process cannot guarantee restoration. Real-time recording can drop frames.
 
 Windows DPAPI protects the API key and unsent drafts in the local OBS settings folder. Each project has its own draft. Reopening the project restores it without sending it.
 

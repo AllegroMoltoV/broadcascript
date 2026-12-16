@@ -2,6 +2,7 @@
 #include "script.hpp"
 #include <obs.hpp>
 #include <util/platform.h>
+#include <util/util_uint64.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libswresample/swresample.h>
@@ -95,7 +96,7 @@ struct Track {
 	QMap<QString, Voice> voices;
 	OBSSourceAutoRelease src;
 	uint64_t epoch = 0;
-	int64_t frame = 0;
+	int64_t frame = 0, cycleStart = 0;
 	size_t next = 0;
 	void prepare(Media &m)
 	{
@@ -113,7 +114,7 @@ struct Track {
 				    "Could not prepare audio output. Check the audio settings and restart OBS."));
 		}
 	}
-	void send(double time, const Timeline &tl)
+	void send(double time, const Timeline &tl, int64_t period)
 	{
 		if (!src.Get())
 			return;
@@ -123,7 +124,17 @@ struct Track {
 		while (frame < int64_t((time + 0.04) * rate)) {
 			float out[960]{};
 			for (int i = 0; i < 480; i++, frame++) {
-				while (next < tl.events.size() && llround(tl.events[next].t * rate) <= frame) {
+				// A buffer can span two passes. Keep OBS timestamps continuous.
+				if (period && frame - cycleStart == period) {
+					cycleStart = frame;
+					next = 0;
+					for (auto &v : voices) {
+						v.start = -1;
+						v.gain = 1;
+					}
+				}
+				while (next < tl.events.size() &&
+				       llround(tl.events[next].t * rate) <= frame - cycleStart) {
 					auto &e = tl.events[next++];
 					auto it = voices.find(e.key);
 					if (it == voices.end())
@@ -157,7 +168,7 @@ struct Track {
 			audio.format = AUDIO_FORMAT_FLOAT;
 			audio.samples_per_sec = rate;
 			audio.data[0] = reinterpret_cast<const uint8_t *>(out);
-			audio.timestamp = epoch + uint64_t(frame - 480) * 1000000000ull / rate;
+			audio.timestamp = epoch + util_mul_div64(uint64_t(frame - 480), 1000000000ull, rate);
 			obs_source_output_audio(src, &audio);
 		}
 	}

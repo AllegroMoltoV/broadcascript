@@ -1,6 +1,6 @@
 # Getting started
 
-Open Docks → Broadcascript in OBS. You can script a video, preview it and record it without an API key. To try this example, pick a PNG image. Turn off Studio Mode and stop streaming, recording, the virtual camera and the replay buffer.
+Open Docks → Broadcascript in OBS. You can script a video, preview it and record it without an API key. To try this example, pick a PNG image. Try this example before going live. Turn off Studio Mode and stop recording, the virtual camera and the replay buffer.
 
 ## Move an image
 
@@ -99,7 +99,7 @@ The Script tab shows `main.js` in the project folder. Click the project name to 
 
 If both versions change, synchronization pauses. Compare the two versions and choose which one to keep. Close postpones the decision. Broadcascript keeps an OBS-side backup in its settings folder and leaves the external file intact. Click Play or reopen the same project after restarting OBS to compare again. If backup fails, copy your edits to another file before closing OBS.
 
-Changes saved during playback or recording take effect on the next run.
+Changes take effect the next time you click Play or Record. The next loop still uses the same script and assets.
 
 # Commands
 
@@ -277,7 +277,7 @@ audio("audio/bell.wav").play();
 
 ### play
 
-`play()` plays once. Use `play(true)` to loop an audio file and set a duration for the script.
+`play()` plays once. Use `play(true)` to repeat just that audio file and set a duration for the script. Use Loop in the dock to repeat the entire performance.
 
 ```js
 audio("audio/music.mp3").play(true);
@@ -344,7 +344,7 @@ All properties are optional. Use #RRGGBB colors, opacity from 0 to 1 and pixels 
 
 ### captions
 
-`captions(key)` reserves an existing Text (GDI+) source. Turn off Read from file and show the same source in every scene used. OBS controls its style. The original text returns when playback stops.
+`captions(key)` reserves an existing Text (GDI+) source. Turn off Read from file and show the same source in every scene used. OBS controls its style. The original text returns when the layout is restored.
 
 Captions appear above temporary images. Existing OBS sources keep their order. If one covers the captions, move the caption source above it in Sources.
 
@@ -368,7 +368,24 @@ wait(3);
 
 ## Preview
 
-Turn off Studio Mode. Stop streaming, recording, the virtual camera and replay buffer. Play checks the script and assets before starting. Stop restores the scene. Play again to start from the beginning.
+Turn off Studio Mode, the virtual camera and the replay buffer. If you are recording in OBS while offline, stop recording before clicking Play.
+
+By default, the script plays once and returns to the original scene and layout. Set these options independently before playback or recording. The dock remembers them for each project.
+
+- Loop repeats the visuals, audio and captions from the starting layout until you click Stop or Stop recording.
+- Keep screen on finish or stop leaves the currently visible images, video and captions on screen and stops script audio. With Loop enabled, the label changes to Keep screen on stop. Clips and captions that already ended stay off screen.
+
+Click Restore scene and layout to return to the original position, size, rotation and visibility of scripted items, including any you moved by hand. Other placements keep their changes. Restoring the layout removes temporary assets and restores text, volume and media playback. Playback errors trigger automatic restoration. Deleted sources cannot be recovered.
+
+If you leave the closing screen up while live, the layout returns once streaming and recording have both stopped. It also returns before the next playback, recording or project switch. If you close OBS while holding the screen, reopen the same scene collection with Broadcascript enabled to restore the layout.
+
+## Live playback
+
+When you click Play while live, viewers see and hear the performance. To animate a logo only during your closing remarks, enable Loop and leave Keep screen on stop off. Click Play when you start speaking and Stop when you finish.
+
+The dock disables Record while live. Use Start Recording and Stop Recording in the OBS Controls dock. Playback continues during manual and automatic recording. Stopping the performance leaves both the stream and the OBS recording running.
+
+Broadcascript does not enable local monitoring of project audio while live. Make a short recording before going live to check levels and tracks.
 
 ## Output and audio tracks
 
@@ -382,7 +399,7 @@ Monitoring may differ from the recording. Check the mixer for duplicate micropho
 
 Click Record, check the folder and format, then click Start recording. Broadcascript loads project images, audio and the MP4 files used in the script at that point and calculates timing. Changes during recording take effect on the next run. To restore a skipped confirmation, enable Confirm before recording in Settings.
 
-Recording stops after the final action. To finish early, click Stop recording. Check the file name and folder in the completion dialog and click Open video.
+With Loop off, recording stops after the final action. To finish early, click Stop recording. Check the file name and folder in the completion dialog and click Open video.
 
 Elapsed time runs from playback start until OBS confirms the stop. It excludes preparation and includes shutdown processing. Check the player for the exact video duration.
 

@@ -9,6 +9,8 @@ Modify only main.js unless asked. Re-read it before saving and preserve concurre
 
 Write synchronous JavaScript. No imports, file or network API. Times are seconds. The cursor starts at zero. wait(seconds) and say advance it. at(seconds, () => { ... }) schedules from an absolute time and restores the cursor. parallel(fn, fn) runs branches from the same cursor and resumes at the latest branch cursor. Animations and play() do not advance the cursor. Do not overlap changes to one property of the same item. Clips played with say() must not overlap each other. Music and sound effects played with audio() can accompany them. End with enough time to see the last frame.
 
+For a repeating performance, write one finite pass and enable Loop in the dock. To hold an ending screen, ask the user to enable Keep screen on finish or stop (Keep screen on stop with Loop). Leave the desired images and captions visible. A video that already ended will not reappear. Script audio stops. Restore scene and layout returns to the original setup. While live, Play goes to viewers and OBS controls recording. The layout returns when both streaming and recording end.
+
 - image("images/title.png") references a temporary PNG/JPG. Starts hidden. First reference is the lowest image layer. Top left at (0,0), canvas pixels. Use .position(x,y), .moveTo(x,y,seconds,ease), .scaleTo(factor,seconds,ease), .rotateTo(degrees,seconds,ease), .show(), .hide(), .fadeIn(seconds), .fadeOut(seconds). Easing: "linear", "easeIn", "easeOut", "smooth".
 - source(key) controls a selected OBS item by the inventory key. Retain the item's anchor. Use .set("...") on GDI+ text, .play(), .stop() and .volume(gain) on local media. Text and media changes affect all scenes sharing the source.
 - source("videos/clip.mp4") plays an MP4 directly inside videos/. Set .position(x,y), .scaleTo(factor) and .volume(0) for muted playback before .play(). Use .stop() to hide the clip. Showing a hidden clip starts it from the beginning. Cover it with an image to keep it running. Use wait() or timed actions to allow playback. Only audio files support play(true). MKV and MOV playback requires a selected local OBS Media Source.
@@ -29,4 +31,4 @@ logo.fadeOut(0.3);
 wait(0.5);
 ```
 
-Ask the user to review the preview before recording. Report any missing assets explicitly.
+Ask the user to preview before going live or recording. Report any missing assets explicitly.
