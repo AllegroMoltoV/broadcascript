@@ -40,9 +40,9 @@ You can also put files directly in these folders.
 - `texts/` for UTF-8 notes or dialogue in .txt or .md files
 - `videos/` for MP4, MKV or MOV files. AI Chat sees the first frame.
 
-Replace the copy inside the project under the same name to use a new image or audio clip on the next run. Include the folder in the script path, as in `images/title.png`.
+Replace the copy inside the project under the same name to use a new image, audio clip or MP4 on the next run. Include the folder in the script path, as in `images/title.png`.
 
-Text and video files serve as references for AI Chat. To display captions, give `say` an audio file and the actual words. To play video, add an OBS Media Source with a local file and select it using Choose from OBS.
+To play an MP4, use the path shown in Assets, such as `source("videos/clip.mp4")`. For MKV or MOV, add a local Media Source in OBS and select it using Choose from OBS. To turn reference text into captions, pass the audio file and the actual words to `say`.
 
 ## Existing OBS sources
 
@@ -142,7 +142,7 @@ image("images/title.png").hide();
 wait(1);
 ```
 
-## Images and OBS sources
+## Images, MP4 files and OBS sources
 
 ### image
 
@@ -154,6 +154,18 @@ wait(2);
 ```
 
 ### source
+
+Pass the path of an MP4 directly inside the project’s `videos` folder to `source`. This example waits one second, then plays the first three seconds at half size with the sound off.
+
+```js
+const clip = source("videos/clip.mp4");
+wait(1);
+clip.position(100, 80).scaleTo(0.5).volume(0).play();
+wait(3);
+clip.stop();
+```
+
+For a project MP4, `play()` and `show()` display the video. `stop()` and `hide()` hide it. Showing it again starts it from the beginning. Cover it with an image to keep it playing underneath. Use `wait` or another timed action to keep the script running. Video duration does not extend the script. Only audio files support `play(true)`.
 
 `source(key)` selects a scene item you enabled. Copy its key in Assets or find the matching scene and source in the `items` array of `scene.json`.
 
@@ -368,7 +380,7 @@ Monitoring may differ from the recording. Check the mixer for duplicate micropho
 
 ## Recording and playback
 
-Click Record, check the folder and format, then click Start recording. Broadcascript loads project images and audio at that point and calculates timing. Changes during recording take effect on the next run. To restore a skipped confirmation, enable Confirm before recording in Settings.
+Click Record, check the folder and format, then click Start recording. Broadcascript loads project images, audio and the MP4 files used in the script at that point and calculates timing. Changes during recording take effect on the next run. To restore a skipped confirmation, enable Confirm before recording in Settings.
 
 Recording stops after the final action. To finish early, click Stop recording. Check the file name and folder in the completion dialog and click Open video.
 

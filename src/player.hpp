@@ -218,7 +218,7 @@ struct Player {
 		inv.restrictTo(selected);
 		scenes << nameOf(original);
 		bool captions = false;
-		QStringList images;
+		QStringList visuals;
 		captionKey = timeline.captionKey;
 		for (auto &e : timeline.events) {
 			if (e.op == "scene") {
@@ -245,11 +245,18 @@ struct Player {
 				if (media.files.contains(e.key)) {
 					auto a = media.files[e.key];
 					OBSDataAutoRelease d = obs_data_create();
-					obs_data_set_string(d, "file", a.path.toUtf8());
-					OBSSourceAutoRelease s =
-						obs_source_create_private("image_source", e.key.toUtf8(), d);
-					attach(e.key, s, false);
-					images << e.key;
+					const bool video = e.key.startsWith("videos/");
+					obs_data_set_string(d, video ? "local_file" : "file", a.path.toUtf8());
+					if (video) {
+						obs_data_set_bool(d, "is_local_file", true);
+						obs_data_set_bool(d, "restart_on_activate", true);
+						obs_data_set_string(d, "ffmpeg_options",
+								    "protocol_whitelist=file format_whitelist=mov");
+					}
+					OBSSourceAutoRelease s = obs_source_create_private(
+						video ? "ffmpeg_source" : "image_source", e.key.toUtf8(), d);
+					attach(e.key, s, false).played = video;
+					visuals << e.key;
 				} else {
 					require(inv.items.contains(e.key),
 						loc("指定した素材が見つかりません。「素材」でファイル名とOBSソースの選択を確認してください。\n対象　",
@@ -321,9 +328,9 @@ struct Player {
 						scenes[i] +
 						loc("」に同じ字幕ソースを追加し、表示をオンにしてください。",
 						    "” and add the same caption source with visibility on."));
-				// Only move temporary images. Keep the user's sources in their original order.
+				// Keep the user's sources in their original order.
 				auto position = obs_sceneitem_get_order_position(cap.items.back().ref);
-				for (const auto &key : images)
+				for (const auto &key : visuals)
 					obs_sceneitem_set_order_position(layers[key].items[i].ref, position++);
 			}
 		} else if (captions && style) {
@@ -361,8 +368,18 @@ struct Player {
 	}
 	~Player()
 	{
-		for (auto &l : layers)
+		bool video = false;
+		for (auto &l : layers) {
+			video |= l.owned && l.source && kind(l.source) == "ffmpeg_source";
 			l.restore();
+		}
+		if (video) {
+			// OBS closes the media file on its destruction thread. Queue cleanup behind it.
+			layers.clear();
+			obs_queue_task(
+				OBS_TASK_DESTROY, [](void *dir) { delete static_cast<QTemporaryDir *>(dir); },
+				new QTemporaryDir(std::move(media.cache)), false);
+		}
 		if (switched) {
 			obs_frontend_set_transition_duration(duration);
 			if (original.Get() && !obs_source_removed(original))
@@ -372,6 +389,20 @@ struct Player {
 	void step(double now)
 	{
 		QString caption;
+		// Publish image cuts together so the renderer cannot see a half-applied switch.
+		using Cuts = std::vector<std::pair<obs_sceneitem_t *, bool>>;
+		QMap<obs_scene_t *, Cuts> pending;
+		auto flushCuts = [&] {
+			for (auto it = pending.begin(); it != pending.end(); ++it)
+				obs_scene_atomic_update(
+					it.key(),
+					[](void *data, obs_scene_t *) {
+						for (auto [item, show] : *static_cast<Cuts *>(data))
+							obs_sceneitem_set_visible(item, show);
+					},
+					&it.value());
+			pending.clear();
+		};
 		track.send(now, timeline);
 		for (auto &l : layers)
 			for (auto &it : l.items)
@@ -394,6 +425,7 @@ struct Player {
 			else if (e.ease == "easeOut")
 				p = p * (2 - p);
 			if (e.op == "scene") {
+				flushCuts();
 				auto &s = inv.scenes[e.key];
 				require(!obs_source_removed(s),
 					loc("切り替え先のシーンが削除されました。sceneに現在のシーン名を指定してください。",
@@ -438,6 +470,8 @@ struct Player {
 				setText(src, e.text);
 				continue;
 			}
+			if (e.dt && (e.op == "show" || e.op == "hide"))
+				flushCuts();
 			for (auto &it : l.items) {
 				auto item = it.ref.Get();
 				require(obs_sceneitem_get_scene(item),
@@ -450,7 +484,10 @@ struct Player {
 						     : nullptr;
 					obs_sceneitem_set_transition(item, show, fade);
 					obs_sceneitem_set_transition_duration(item, show, uint32_t(e.dt * 1000));
-					obs_sceneitem_set_visible(item, show);
+					if (!e.dt && l.owned && kind(src) == "image_source")
+						pending[obs_sceneitem_get_scene(item)].emplace_back(item, show);
+					else
+						obs_sceneitem_set_visible(item, show);
 					e.done = true;
 				} else if (e.op == "rotate") {
 					if (initial)
@@ -476,6 +513,7 @@ struct Player {
 				}
 			}
 		}
+		flushCuts();
 		// OBS can render between two events at the same time. Publish only the final caption.
 		bool existing = !captionKey.isEmpty() && layers.contains(captionKey);
 		if (caption != displayed || (existing && displayed.isNull())) {

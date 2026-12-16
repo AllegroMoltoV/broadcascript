@@ -28,12 +28,12 @@ inline QString category(QString ext)
 		return "videos";
 	return {};
 }
-inline QJsonObject videoInfo(const QString &path, QImage *image)
+inline QJsonObject videoInfo(const QString &path, QImage *image, const QString &key = {})
 {
 	Resource<AVFormatContext, avformat_close_input> f;
 	auto err = loc("動画を読み込めません。再生できる動画をMP4、MOV、MKVのいずれかで追加し直してください。対象　",
 		       "Cannot read this video. Add a playable MP4, MOV or MKV file.\n") +
-		   QFileInfo(path).fileName();
+		   (key.isEmpty() ? QFileInfo(path).fileName() : key);
 	auto fmt = av_find_input_format(path.endsWith(".mkv", Qt::CaseInsensitive) ? "matroska" : "mov");
 	require(fmt && avformat_open_input(&f.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(f.p, nullptr) >= 0,
@@ -80,6 +80,36 @@ inline QJsonObject videoInfo(const QString &path, QImage *image)
 	sws_freeContext(scaler);
 	require(rows == size.height(), err);
 	return meta;
+}
+inline void prepareVideos(Media &media, const QString &root, const Timeline &timeline)
+{
+	QSet<QString> wanted;
+	for (const auto &e : timeline.events)
+		if (e.op != "scene" && e.key.startsWith("videos/"))
+			wanted.insert(e.key);
+	if (wanted.isEmpty())
+		return;
+
+	// Match real directory entries before using a script key as a path.
+	const auto base = QDir(root).canonicalPath();
+	QDir dir(base + "/videos");
+	const QFileInfo folder(dir.absolutePath());
+	require(!base.isEmpty() && !base.startsWith("//") && !folder.isSymLink() && !folder.isJunction() &&
+			dir.canonicalPath() == dir.absolutePath(),
+		loc("動画を開けません。プロジェクト内にリンクを使わずvideosフォルダーを作成してください。",
+		    "Create a regular videos folder inside the local project."));
+	for (const auto &file : dir.entryInfoList(QDir::Files)) {
+		auto key = "videos/" + file.fileName();
+		if (file.suffix().compare("mp4", Qt::CaseInsensitive) || !wanted.remove(key))
+			continue;
+		auto copy = media.snapshot(localFile(base, key), key);
+		videoInfo(copy, nullptr, key);
+		media.files[key] = {copy};
+	}
+	require(wanted.isEmpty(),
+		loc("動画が見つかりません。videosフォルダーの直下にMP4を置き、ファイル名を合わせてください。対象　",
+		    "Video not found. Place the MP4 directly in videos and match its file name.\n") +
+			wanted.values().join(", "));
 }
 inline void references(Media &m, const QString &root)
 {
