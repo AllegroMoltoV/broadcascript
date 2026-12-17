@@ -1,10 +1,14 @@
 # Broadcascript
 
+[![a11v lab](https://a11v.dev/badge.svg)](https://a11v.dev/broadcascript)
+
 Make your broadcast scriptable.
 
 ![A live trip into orbit on Piano Bar Molto / ピアノBar♪もるとの配信中に宇宙に飛び出す様子](assets/piano-bar.gif)
 
 [English](#english) · [日本語](#日本語)
+
+Also listed on [Plugin Soko-kun](https://soko-kun.a11v.dev/plugins/allegromoltov/broadcascript?lang=en). / [配信プラグイン倉庫くん](https://soko-kun.a11v.dev/plugins/allegromoltov/broadcascript) にも掲載しています。
 
 ## English
 
@@ -399,3 +403,11 @@ Broadcascript 本体、オリジナルアイコン、作者が収録した 2 本
 ### 更新情報
 
 [GitHub でリリース一覧を見る](https://github.com/AllegroMoltoV/broadcascript/releases)
+
+---
+
+<img src="https://raw.githubusercontent.com/AllegroMoltoV/a11v-dev/main/site/assets/logo-on-light.svg#gh-light-mode-only" alt="a11v lab" width="120"><img src="https://raw.githubusercontent.com/AllegroMoltoV/a11v-dev/main/site/assets/logo-on-dark.svg#gh-dark-mode-only" alt="a11v lab" width="120">
+
+by [a11v lab](https://a11v.dev/broadcascript).
+
+a11v lab のロゴは、このリポジトリのライセンスの対象外です。 / The a11v lab logo is not covered by this repository's license.
