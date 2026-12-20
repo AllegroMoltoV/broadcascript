@@ -4,21 +4,9 @@
 #include <QByteArray>
 #include <stdexcept>
 #include <string>
+#include "language.hpp"
 namespace bc {
-QByteArray protectKey(QByteArray value, bool encrypt)
-{
-	DATA_BLOB in{DWORD(value.size()), reinterpret_cast<BYTE *>(value.data())}, out{};
-	bool ok =
-		encrypt ? CryptProtectData(&in, L"Broadcascript", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN,
-					   &out)
-			: CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
-	if (!ok)
-		throw std::runtime_error("APIキーを処理できません。設定で再登録してください。");
-	QByteArray result(reinterpret_cast<char *>(out.pbData), out.cbData);
-	SecureZeroMemory(out.pbData, out.cbData);
-	LocalFree(out.pbData);
-	return result;
-}
+QByteArray protectLocalData(QByteArray value, bool encrypt);
 struct InternetHandle {
 	HINTERNET h;
 	~InternetHandle()
@@ -29,10 +17,11 @@ struct InternetHandle {
 };
 QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 {
-	auto key = protectKey(encrypted, false);
+	auto key = protectLocalData(encrypted, false);
 	const auto check = [](bool ok) {
 		if (!ok)
-			throw std::runtime_error("OpenAIへの接続に失敗しました。ネットワークを確認してください。");
+			throw std::runtime_error(loc("OpenAIへの接続に失敗しました。ネットワークを確認してください。",
+						     "Could not connect to OpenAI. Check your internet connection."));
 	};
 	InternetHandle session{WinHttpOpen(L"Broadcascript", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0)};
 	check(session.h && WinHttpSetTimeouts(session.h, 10000, 10000, 30000, 90000));
@@ -46,7 +35,9 @@ QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 		       std::wstring(key.begin(), key.end());
 	key.fill(0);
 	if (payload.size() > MAXDWORD)
-		throw std::runtime_error("送信する素材が大きすぎます。");
+		throw std::runtime_error(loc(
+			"素材の合計サイズが大きすぎて送信できません。不要な素材をプロジェクトの外に移してから再度依頼してください。",
+			"The assets are too large to send together. Move unused assets outside the project and try again."));
 	BOOL sent = WinHttpSendRequest(req.h, headers.c_str(), DWORD(headers.size()),
 				       const_cast<char *>(payload.constData()), DWORD(payload.size()),
 				       DWORD(payload.size()), 0);
@@ -56,9 +47,13 @@ QByteArray requestAI(QByteArray encrypted, const QByteArray &payload)
 	check(WinHttpQueryHeaders(req.h, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size,
 				  nullptr));
 	if (status == 401)
-		throw std::runtime_error("OpenAIの認証に失敗しました。設定でAPIキーを確認してください。");
+		throw std::runtime_error(loc("OpenAIの認証に失敗しました。設定でAPIキーを確認してください。",
+					     "OpenAI authentication failed. Check your API key in Settings."));
 	if (status != 200)
-		throw std::runtime_error("OpenAI API エラー HTTP " + std::to_string(status));
+		throw std::runtime_error(
+			loc("OpenAIから回答を取得できませんでした。時間をおいて再度依頼してください。繰り返し発生する場合はエラー番号を控えてください。HTTP ",
+			    "Could not get a response from OpenAI. Wait a moment and retry. If this continues, note the error number. HTTP ") +
+			std::to_string(status));
 	QByteArray buffer;
 	char chunk[16384];
 	DWORD count;

@@ -31,7 +31,9 @@ struct CaptionCanvas {
 		texture = image.isNull() ? nullptr
 					 : gs_texture_create(image.width(), image.height(), GS_BGRA, 1, &pixels, 0);
 		obs_leave_graphics();
-		require(image.isNull() || texture, "字幕を表示できません");
+		require(image.isNull() || texture,
+			loc("字幕の描画に失敗しました。OBSを再起動してから再生してください。",
+			    "Could not render captions. Restart OBS and try again."));
 	}
 	void render(gs_effect_t *effect)
 	{
@@ -85,21 +87,28 @@ struct CaptionStyle {
 		if (!obj.contains(key))
 			return fallback;
 		auto n = obj[key].toDouble(low - 1);
-		require(n >= low && n <= high, "字幕の数値を確認してください " + key);
+		requireScript(n >= low && n <= high,
+			      QString(loc("字幕の%1に指定した値が範囲外です。%2〜%3の数値を指定してください。",
+					  "Caption %1 must be between %2 and %3."))
+				      .arg(key)
+				      .arg(low)
+				      .arg(high));
 		return n;
 	}
 	static QColor color(QJsonObject obj, QString fallback)
 	{
 		auto hex = obj.value("color").toString(fallback);
-		require(QRegularExpression("^#[0-9a-fA-F]{6}$").match(hex).hasMatch(),
-			"字幕の色を #RRGGBB で指定してください");
+		requireScript(QRegularExpression("^#[0-9a-fA-F]{6}$").match(hex).hasMatch(),
+			      loc("字幕の色を #RRGGBB で指定してください", "Use #RRGGBB for caption colors."));
 		return QColor(hex);
 	}
 	CaptionStyle(const QJsonObject &o, int w, int h) : size(w, h)
 	{
 		for (auto name : {"background", "outline", "shadow", "position"})
-			require(!o.contains(name) || o[name].isObject(),
-				"字幕の書式を確認してください " + QString(name));
+			requireScript(!o.contains(name) || o[name].isObject(),
+				      loc("字幕の書式が無効です。次の項目をオブジェクトで指定してください。対象　",
+					  "Invalid caption style. Use an object for the following property.\n") +
+					      QString(name));
 		font.setFamily(o["font"].toString("Yu Gothic UI"));
 		font.setPixelSize(qRound(number(o, "size", h / 20., 1, h)));
 		font.setBold(o["bold"].toBool(true));
@@ -116,7 +125,10 @@ struct CaptionStyle {
 		shade.setAlphaF(float(number(shadow, "opacity", o.contains("shadow") ? .6 : 0, 0, 1)));
 		offset = {number(shadow, "x", 3, -w, w), number(shadow, "y", 3, -h, h)};
 		auto align = o["align"].toString("center");
-		require(align == "left" || align == "center" || align == "right", "字幕の揃え方を確認してください");
+		requireScript(
+			align == "left" || align == "center" || align == "right",
+			loc("字幕の揃え方に使えない値です。alignにはleft、center、rightのいずれかを指定してください。",
+			    "Invalid caption alignment. Use left, center or right for align."));
 		anchor = align == "left" ? 0 : align == "right" ? 1 : .5;
 		position = {number(pos, "x", w * (.06 + .88 * anchor), 0, w), number(pos, "y", h * .94, 0, h)};
 	}
@@ -130,9 +142,11 @@ struct CaptionStyle {
 		QPainterPath glyphs;
 		QFontMetricsF metrics(font);
 		double y = 0;
-		const QString tooLarge = "字幕が画面に収まりません。文字サイズ、位置、改行を調整してください。";
+		const QString tooLarge =
+			loc("字幕が画面に収まりません。文字サイズ、位置、改行を調整してください。",
+			    "The caption does not fit on screen. Adjust the font size, position or line breaks.");
 		for (const auto &line : text.split('\n')) {
-			require(y < size.height() && metrics.horizontalAdvance(line) <= size.width(), tooLarge);
+			requireScript(y < size.height() && metrics.horizontalAdvance(line) <= size.width(), tooLarge);
 			QPainterPath path;
 			path.addText(0, 0, font, line);
 			auto box = path.boundingRect();
@@ -152,11 +166,13 @@ struct CaptionStyle {
 			region.adjust(-padding, -padding, padding, padding);
 		auto delta = position - QPointF(region.left() + anchor * region.width(), region.bottom());
 		auto rect = region.translated(delta).toAlignedRect();
-		require(QRect(QPoint(), size).contains(rect), tooLarge);
+		requireScript(QRect(QPoint(), size).contains(rect), tooLarge);
 		if (!canvas)
 			return;
 		QImage image(rect.size(), QImage::Format_ARGB32_Premultiplied);
-		require(!image.isNull(), "字幕の画像を作成できません");
+		require(!image.isNull(),
+			loc("字幕の画像を作成できません。文字サイズや行数を減らしてから再生してください。",
+			    "Could not create a caption image. Reduce the font size or number of lines."));
 		image.fill(Qt::transparent);
 		QPainter painter(&image);
 		painter.setRenderHint(QPainter::Antialiasing);

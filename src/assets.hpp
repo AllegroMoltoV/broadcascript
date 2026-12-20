@@ -10,7 +10,9 @@ inline QString localFile(const QString &root, const QString &relative)
 	auto path = QDir(root).absoluteFilePath(relative);
 	QFileInfo info(path);
 	require(info.isFile() && !info.isSymLink() && !info.isJunction() && info.canonicalFilePath() == path,
-		"通常のファイルを指定してください " + relative);
+		loc("通常のファイルを確認できません。プロジェクト内に実ファイルを置いてください。対象　",
+		    "Use a regular file inside the project.\n") +
+			relative);
 	return path;
 }
 inline QString category(QString ext)
@@ -26,10 +28,12 @@ inline QString category(QString ext)
 		return "videos";
 	return {};
 }
-inline QJsonObject videoInfo(const QString &path, QImage *image)
+inline QJsonObject videoInfo(const QString &path, QImage *image, const QString &key = {})
 {
 	Resource<AVFormatContext, avformat_close_input> f;
-	auto err = "動画を読み込めません " + QFileInfo(path).fileName();
+	auto err = loc("動画を読み込めません。再生できる動画をMP4、MOV、MKVのいずれかで追加し直してください。対象　",
+		       "Cannot read this video. Add a playable MP4, MOV or MKV file.\n") +
+		   (key.isEmpty() ? QFileInfo(path).fileName() : key);
 	auto fmt = av_find_input_format(path.endsWith(".mkv", Qt::CaseInsensitive) ? "matroska" : "mov");
 	require(fmt && avformat_open_input(&f.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(f.p, nullptr) >= 0,
@@ -77,13 +81,46 @@ inline QJsonObject videoInfo(const QString &path, QImage *image)
 	require(rows == size.height(), err);
 	return meta;
 }
+inline void prepareVideos(Media &media, const QString &root, const Timeline &timeline)
+{
+	QSet<QString> wanted;
+	for (const auto &e : timeline.events)
+		if (e.op != "scene" && e.key.startsWith("videos/"))
+			wanted.insert(e.key);
+	if (wanted.isEmpty())
+		return;
+
+	// Match real directory entries before using a script key as a path.
+	const auto base = QDir(root).canonicalPath();
+	QDir dir(base + "/videos");
+	const QFileInfo folder(dir.absolutePath());
+	require(!base.isEmpty() && !base.startsWith("//") && !folder.isSymLink() && !folder.isJunction() &&
+			dir.canonicalPath() == dir.absolutePath(),
+		loc("動画を開けません。プロジェクト内にリンクを使わずvideosフォルダーを作成してください。",
+		    "Create a regular videos folder inside the local project."));
+	for (const auto &file : dir.entryInfoList(QDir::Files)) {
+		auto key = "videos/" + file.fileName();
+		if (file.suffix().compare("mp4", Qt::CaseInsensitive) || !wanted.remove(key))
+			continue;
+		auto copy = media.snapshot(localFile(base, key), key);
+		videoInfo(copy, nullptr, key);
+		media.files[key] = {copy};
+	}
+	require(wanted.isEmpty(),
+		loc("動画が見つかりません。videosフォルダーの直下にMP4を置き、ファイル名を合わせてください。対象　",
+		    "Video not found. Place the MP4 directly in videos and match its file name.\n") +
+			wanted.values().join(", "));
+}
 inline void references(Media &m, const QString &root)
 {
 	for (QString sub : {"texts", "videos"}) {
 		QDir dir(root + "/" + sub);
 		if (!dir.exists())
 			continue;
-		require(dir.canonicalPath() == dir.absolutePath(), "リンク参照不可 " + sub);
+		require(dir.canonicalPath() == dir.absolutePath(),
+			loc("リンク先の素材を使えません。プロジェクト内に通常のフォルダーを作成してください。対象　",
+			    "Linked folders are not supported. Create a regular folder in the project.\n") +
+				sub);
 		for (auto &f : dir.entryInfoList(QDir::Files)) {
 			if (category(f.suffix()) != sub)
 				continue;
@@ -132,10 +169,10 @@ inline bool selectItems(QWidget *parent, QSet<QString> &selected)
 {
 	Inventory full;
 	QDialog dialog(parent);
-	dialog.setWindowTitle("OBSソースを選択");
+	dialog.setWindowTitle(loc("OBSソースを選択", "Choose OBS sources"));
 	auto col = new QVBoxLayout(&dialog);
 	auto tree = new QTreeWidget;
-	tree->setHeaderLabels({"シーン / ソース", "共有先"});
+	tree->setHeaderLabels({loc("シーン / ソース", "Scene / Source"), loc("共有先", "Also used in")});
 	tree->setColumnWidth(0, 245);
 	col->addWidget(tree);
 	QMap<QString, QStringList> uses;
@@ -151,17 +188,18 @@ inline bool selectItems(QWidget *parent, QSet<QString> &selected)
 		if (!group)
 			group = new QTreeWidgetItem(tree, QStringList{scene});
 		auto shared = uses[key.section(':', -1)];
-		auto row =
-			new QTreeWidgetItem(group, QStringList{o["name"].toString(),
-							       shared.size() > 1 ? "共有  " + shared.join(" / ") : ""});
+		auto row = new QTreeWidgetItem(
+			group, QStringList{o["name"].toString(),
+					   shared.size() > 1 ? loc("共有  ", "Shared  ") + shared.join(" / ") : ""});
 		row->setData(0, Qt::UserRole, key);
 		row->setCheckState(0, selected.contains(key) ? Qt::Checked : Qt::Unchecked);
 	}
 	tree->expandAll();
-	col->addWidget(
-		new QLabel("位置と表示は配置ごとに変わります。\n音量・本文・メディア操作は共有先にも反映されます。"));
+	col->addWidget(new QLabel(loc(
+		"位置と表示は配置ごとに変わります。\n音量・本文・メディア操作は共有先にも反映されます。",
+		"Position and visibility apply to each scene item.\nVolume, text and media controls affect every use of this source.")));
 	auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-	buttons->button(QDialogButtonBox::Ok)->setText("選択を反映");
+	buttons->button(QDialogButtonBox::Ok)->setText(loc("選択を反映", "Apply selection"));
 	QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	col->addWidget(buttons);

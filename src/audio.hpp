@@ -2,6 +2,7 @@
 #include "script.hpp"
 #include <obs.hpp>
 #include <util/platform.h>
+#include <util/util_uint64.h>
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libswresample/swresample.h>
@@ -13,11 +14,14 @@ template<typename T, void (*Release)(T **)> struct Resource {
 	T *p = nullptr;
 	~Resource() { Release(&p); }
 };
-inline Samples decode(const QString &path)
+inline Samples decode(const QString &path, const QString &name)
 {
 	Resource<AVFormatContext, avformat_close_input> file;
 	auto fmt = av_find_input_format(path.endsWith(".wav") ? "wav" : "mp3");
-	const QString why = "音声をデコードできません " + path;
+	const QString why =
+		loc("音声を再生できません。WAVまたはMP3で書き出し直し、プロジェクトのaudioフォルダーで差し替えてください。対象　",
+		    "Cannot play this file. Export it as WAV or MP3 and replace it in the project's audio folder.\n") +
+		name;
 	require(fmt && avformat_open_input(&file.p, path.toUtf8(), fmt, nullptr) == 0 &&
 			avformat_find_stream_info(file.p, nullptr) >= 0,
 		why);
@@ -92,7 +96,7 @@ struct Track {
 	QMap<QString, Voice> voices;
 	OBSSourceAutoRelease src;
 	uint64_t epoch = 0;
-	int64_t frame = 0;
+	int64_t frame = 0, cycleStart = 0;
 	size_t next = 0;
 	void prepare(Media &m)
 	{
@@ -100,15 +104,17 @@ struct Track {
 			if (!i->duration)
 				continue;
 			auto &v = voices[i.key()];
-			v.pcm = decode(i->path);
+			v.pcm = decode(i->path, i.key());
 			m.lengths[i.key()] = v.pcm.size() / (2. * rate);
 		}
 		if (!voices.isEmpty()) {
 			src = obs_source_create_private("broadcascript_track", "Broadcascript Audio", nullptr);
-			require(src.Get() != nullptr, "音声出力を初期化できません");
+			require(src.Get() != nullptr,
+				loc("音声出力を準備できません。OBSの音声設定を確認し、OBSを再起動してください。",
+				    "Could not prepare audio output. Check the audio settings and restart OBS."));
 		}
 	}
-	void send(double time, const Timeline &tl)
+	void send(double time, const Timeline &tl, int64_t period)
 	{
 		if (!src.Get())
 			return;
@@ -118,7 +124,17 @@ struct Track {
 		while (frame < int64_t((time + 0.04) * rate)) {
 			float out[960]{};
 			for (int i = 0; i < 480; i++, frame++) {
-				while (next < tl.events.size() && llround(tl.events[next].t * rate) <= frame) {
+				// A buffer can span two passes. Keep OBS timestamps continuous.
+				if (period && frame - cycleStart == period) {
+					cycleStart = frame;
+					next = 0;
+					for (auto &v : voices) {
+						v.start = -1;
+						v.gain = 1;
+					}
+				}
+				while (next < tl.events.size() &&
+				       llround(tl.events[next].t * rate) <= frame - cycleStart) {
 					auto &e = tl.events[next++];
 					auto it = voices.find(e.key);
 					if (it == voices.end())
@@ -152,7 +168,7 @@ struct Track {
 			audio.format = AUDIO_FORMAT_FLOAT;
 			audio.samples_per_sec = rate;
 			audio.data[0] = reinterpret_cast<const uint8_t *>(out);
-			audio.timestamp = epoch + uint64_t(frame - 480) * 1000000000ull / rate;
+			audio.timestamp = epoch + util_mul_div64(uint64_t(frame - 480), 1000000000ull, rate);
 			obs_source_output_audio(src, &audio);
 		}
 	}

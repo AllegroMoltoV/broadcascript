@@ -1,30 +1,34 @@
 #include <QtCore/QtCore>
 #include <stdexcept>
+#include "language.hpp"
 namespace bc {
-QByteArray protectKey(QByteArray, bool)
-{
-	throw std::runtime_error("Mock only");
-}
 QByteArray requestAI(QByteArray key, const QByteArray &payload)
 {
 	if (key != "bc-test-only" || !payload.contains("captionStyle"))
 		throw std::runtime_error("Invalid test input");
 	auto body = QJsonDocument::fromJson(payload).object();
-	auto task = body["input"]
-			    .toArray()
-			    .first()
-			    .toObject()["content"]
-			    .toArray()
-			    .last()
-			    .toObject()["text"]
-			    .toString()
-			    .section("Request:\n", -1);
+	if (!body["instructions"].toString().contains(loc("Respond in Japanese.", "Respond in English.")))
+		throw std::runtime_error("Unexpected response language");
+	auto content = body["input"].toArray().first().toObject()["content"].toArray();
+	auto metadata = QJsonDocument::fromJson(content.first().toObject()["text"].toString().toUtf8()).object();
+	if (!metadata["width"].toInt() || !metadata["height"].toInt())
+		throw std::runtime_error("Missing canvas size");
+	for (auto item : metadata["items"].toArray()) {
+		auto fields = item.toObject().keys();
+		if (fields !=
+		    QStringList{"height", "key", "name", "scene", "sx", "sy", "type", "visible", "width", "x", "y"})
+			throw std::runtime_error("Unexpected source metadata");
+	}
+	auto message = content.last().toObject()["text"].toString();
+	if (message.contains("blocked-request"))
+		throw std::runtime_error("Unexpected blocked request");
+	auto task = message.section("Request:\n", -1);
 	QThread::msleep(850);
 	QString script = "image(\"images/card.png\").show();wait(2);";
-	QString msg = "画像を2秒間表示します。";
+	QString msg = loc("画像を2秒間表示します。", "Show the image for two seconds.");
 	if (task == "question") {
 		script.clear();
-		msg = "開始時刻を教えてください。";
+		msg = loc("開始時刻を教えてください。", "What start time should I use?");
 	}
 	if (task == "empty") {
 		script.clear();

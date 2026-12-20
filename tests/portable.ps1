@@ -1,4 +1,4 @@
-param([string]$Root, [string]$ObsZip, [string]$PluginZip, [string]$FFmpeg)
+param([string]$Root, [string]$ObsZip, [string]$PluginZip, [string]$FFmpeg, [string]$Language = 'en-US')
 $ErrorActionPreference = 'Stop'
 if ((Get-FileHash $ObsZip).Hash -ne '18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107') { throw 'OBS checksum' }
 New-Item -ItemType Directory $Root | Out-Null
@@ -17,7 +17,7 @@ EnableAutoUpdates=false
 @"
 [General]
 FirstRun=true
-Language=en-US
+Language=$Language
 [Basic]
 Profile=Test
 ProfileDir=Test
@@ -42,5 +42,6 @@ RecEncoder=x264
 '{"name":"Test","current_scene":"Stage","current_program_scene":"Stage","sources":[{"name":"Stage","id":"scene","settings":{"items":[]}}]}' | Set-Content "$config/basic/scenes/Test.json" -Encoding utf8
 $env:BROADCA_TEST = "$Root/project"
 $env:BROADCA_CASE = 'record'
+$env:BROADCA_LANGUAGE = $Language
 python tests/recording.py $FFmpeg $env:BROADCA_TEST prepare
 if ($LASTEXITCODE) { throw 'Media generation failed' }
